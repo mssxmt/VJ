@@ -1,0 +1,80 @@
+import { parseWorkspace } from './schema'
+import type { SceneRepository } from './types'
+
+const DATABASE = 'vj-scenes'
+const STORE = 'workspace'
+const KEY = 'current'
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is unavailable; scene changes cannot be saved'))
+      return
+    }
+    const request = indexedDB.open(DATABASE, 1)
+    let blocked = false
+    request.onblocked = () => {
+      blocked = true
+      reject(new Error('Scene storage is blocked by another tab. Close other VJ tabs and retry.'))
+    }
+    request.onerror = () => reject(request.error ?? new Error('Could not open scene storage'))
+    request.onupgradeneeded = () => {
+      if (blocked) {
+        request.transaction?.abort()
+        return
+      }
+      request.result.createObjectStore(STORE)
+    }
+    request.onsuccess = () => {
+      const database = request.result
+      database.onversionchange = () => database.close()
+      if (blocked) {
+        database.close()
+        return
+      }
+      if (!database.objectStoreNames.contains(STORE)) {
+        database.close()
+        reject(new Error('Scene storage is corrupt: workspace store is missing'))
+        return
+      }
+      resolve(database)
+    }
+  })
+}
+
+function committedRequest<T>(
+  database: IDBDatabase,
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(STORE, mode, mode === 'readwrite' ? { durability: 'strict' } : undefined)
+    transaction.onabort = () => reject(transaction.error ?? new Error('Scene storage transaction was aborted'))
+    transaction.onerror = () => reject(transaction.error ?? new Error('Scene storage transaction failed'))
+    const request = operation(transaction.objectStore(STORE))
+    request.onerror = () => reject(request.error ?? new Error('Scene storage request failed'))
+    // A successful put can still be rolled back; only completion confirms the save.
+    transaction.oncomplete = () => resolve(request.result)
+  })
+}
+
+export const sceneRepository: SceneRepository = {
+  async load() {
+    const database = await openDatabase()
+    try {
+      const entry = await committedRequest(database, 'readonly', (store) => store.openCursor(KEY))
+      return entry === null ? null : parseWorkspace(entry.value)
+    } finally {
+      database.close()
+    }
+  },
+  async save(workspace) {
+    const validated = parseWorkspace(workspace)
+    const database = await openDatabase()
+    try {
+      await committedRequest(database, 'readwrite', (store) => store.put(validated, KEY))
+    } finally {
+      database.close()
+    }
+  },
+}

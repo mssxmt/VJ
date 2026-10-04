@@ -1,8 +1,9 @@
 import { create } from 'zustand'
-import { PARAMS, getParam } from './params'
+import { PARAMS, SCENE_PARAMS, getParam, normalizeParamValue } from './params'
 
 interface ParamState {
   values: Record<string, number>
+  sceneEpoch: number
   setParam: (id: string, value: number) => void
 }
 
@@ -12,10 +13,11 @@ function defaults(): Record<string, number> {
 
 export const useParamStore = create<ParamState>((set) => ({
   values: defaults(),
+  sceneEpoch: 0,
   setParam: (id, value) => {
     const p = getParam(id)
-    const v = Math.min(p.max, Math.max(p.min, value))
-    set((s) => ({ values: { ...s.values, [id]: v } }))
+    const v = normalizeParamValue(p, value)
+    set((s) => s.values[id] === v ? s : ({ values: { ...s.values, [id]: v } }))
   },
 }))
 
@@ -30,7 +32,28 @@ export function effectiveValue(id: string): number {
   return Math.min(p.max, Math.max(p.min, base + mod))
 }
 
+export function captureSceneValues(): Record<string, number> {
+  const { values } = useParamStore.getState()
+  return Object.fromEntries(SCENE_PARAMS.map((def) => [def.id, values[def.id]]))
+}
+
+/** Publish one complete scene without touching audio or momentary performance state. */
+export function applySceneValues(values: Record<string, number>): void {
+  if (Object.keys(values).length !== SCENE_PARAMS.length) throw new Error('Incomplete scene parameters')
+  for (const def of SCENE_PARAMS) {
+    if (!Object.hasOwn(values, def.id) || normalizeParamValue(def, values[def.id]) !== values[def.id]) {
+      throw new Error(`Invalid scene parameter: ${def.id}`)
+    }
+  }
+  modulation.clear()
+  useParamStore.setState((state) => ({
+    values: { ...state.values, ...values },
+    sceneEpoch: state.sceneEpoch + 1,
+  }))
+}
+
 /** Test helper / panic button: restore all defaults. */
 export function resetParams(): void {
-  useParamStore.setState({ values: defaults() })
+  modulation.clear()
+  useParamStore.setState({ values: defaults(), sceneEpoch: 0 })
 }

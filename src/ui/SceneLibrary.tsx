@@ -1,0 +1,214 @@
+import { useRef, useState, type ChangeEvent } from 'react'
+import { useSceneStore } from '../scenes/store'
+import { MAX_IMPORT_BYTES } from '../scenes/schema'
+
+function confirmDiscard(): boolean {
+  return !useSceneStore.getState().dirty
+    || window.confirm('Discard the unsaved Draft? Saved scenes and Live output will not change.')
+}
+
+export function SceneLibrary() {
+  const state = useSceneStore()
+  const [query, setQuery] = useState('')
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [readingFile, setReadingFile] = useState(false)
+  const [tagsEditing, setTagsEditing] = useState(false)
+  const [tagsText, setTagsText] = useState('')
+  const importInput = useRef<HTMLInputElement>(null)
+  const project = state.workspace?.projects.find((item) => item.id === state.workspace?.activeProjectId)
+  const draft = state.draft
+  const selected = project?.scenes.find((scene) => scene.id === state.workspace?.selectedSceneId)
+  const playing = project?.scenes.find((scene) => scene.id === project.activeSceneId)
+  const unavailable = state.status !== 'ready' || state.busy || readingFile || !!state.pendingRecovery
+  const search = query.trim().toLocaleLowerCase()
+  const scenes = project?.scenes.filter((scene) => (
+    (!favoritesOnly || scene.favorite)
+    && (!search || `${scene.name} ${scene.tags.join(' ')}`.toLocaleLowerCase().includes(search))
+  )) ?? []
+
+  const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setFileError(null)
+    if (file.size > MAX_IMPORT_BYTES) {
+      setFileError('Project import is limited to 10 MiB.')
+      return
+    }
+    setReadingFile(true)
+    try {
+      const json = await file.text()
+      if (confirmDiscard()) await useSceneStore.getState().importProject(json, true)
+    } catch (error) {
+      setFileError(`Import failed: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setReadingFile(false)
+    }
+  }
+
+  const exportFile = () => {
+    if (state.dirty && !window.confirm('Export includes saved scenes only, not the unsaved Draft. Export anyway?')) return
+    setFileError(null)
+    let url: string | undefined
+    try {
+      const json = state.exportProject()
+      url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${(project?.name ?? 'project').replace(/[^a-z0-9_-]+/gi, '-').slice(0, 100) || 'project'}.json`
+      document.body.append(link)
+      try {
+        link.click()
+      } finally {
+        link.remove()
+      }
+    } catch (error) {
+      setFileError(`Export failed: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      if (url) {
+        const downloadUrl = url
+        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000)
+      }
+    }
+  }
+
+  return (
+    <section className="scene-library" aria-label="Scene library" aria-busy={state.busy || readingFile}>
+      <div className="scene-toolbar">
+        <strong>Scenes</strong>
+        <label className="scene-project">
+          <span className="sr-only">Project</span>
+          <select
+            value={project?.id ?? ''}
+            disabled={unavailable}
+            onChange={(event) => {
+              if (confirmDiscard()) state.selectProject(event.target.value, true)
+            }}
+          >
+            {!project && <option value="">Loading library…</option>}
+            {state.workspace?.projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <button disabled={unavailable} onClick={() => importInput.current?.click()}>Import</button>
+        <button disabled={unavailable || !project} onClick={exportFile}>Export</button>
+        <input ref={importInput} type="file" accept=".json,application/json" hidden aria-label="Import project JSON" onChange={importFile} />
+      </div>
+      {state.status === 'loading' && <div role="status">Loading saved scenes… Live controls remain available.</div>}
+      {state.status === 'error' && <button disabled={state.busy} onClick={() => void state.initialize()}>Retry library</button>}
+      {(state.error || fileError) && (
+        <div className="error" role="alert">
+          {state.error && <div>{state.error}</div>}
+          {fileError && <div>{fileError}</div>}
+          <button onClick={() => { state.clearError(); setFileError(null) }}>Dismiss error</button>
+        </div>
+      )}
+      {state.pendingRecovery && (
+        <div className="scene-recovery" role="status">
+          <div>Recover unsaved Draft “{state.pendingRecovery.scene.name}”?</div>
+          <div className="scene-actions">
+            <button disabled={state.busy} onClick={state.restoreRecovery}>Restore Draft</button>
+            <button disabled={state.busy} onClick={state.discardRecovery}>Discard recovery</button>
+          </div>
+          <small>Restoring does not change Live output.</small>
+        </div>
+      )}
+      {project && (
+        <>
+          <div className="scene-output" role="status">
+            {state.previewing ? 'Preview: Draft applied to Live' : `Playing: ${playing?.name ?? 'Live'}`}
+            {state.busy && ' · Saving…'}{readingFile && ' · Reading JSON…'}
+          </div>
+          <div className="scene-toolbar">
+            <input type="search" aria-label="Search scene names and tags" placeholder="Search names / tags" value={query} onChange={(event) => setQuery(event.target.value)} />
+            <label className="scene-check"><input type="checkbox" checked={favoritesOnly} onChange={(event) => setFavoritesOnly(event.target.checked)} />Favorites</label>
+          </div>
+          <ul className="scene-list" aria-label="Saved scenes">
+            {scenes.map((scene) => (
+              <li key={scene.id}>
+                <button
+                  className={selected?.id === scene.id ? 'scene-select selected' : 'scene-select'}
+                  aria-pressed={selected?.id === scene.id}
+                  disabled={unavailable}
+                  onClick={() => {
+                    if (selected?.id !== scene.id && confirmDiscard()) state.selectScene(scene.id, true)
+                  }}
+                >
+                  <span className="scene-name">{scene.name}</span>
+                  <small>{scene.favorite && 'Favorite · '}{!state.previewing && project.activeSceneId === scene.id ? 'Playing' : 'Saved'}{selected?.id === scene.id && state.dirty ? ' · Draft*' : ''}</small>
+                </button>
+                <button disabled={unavailable} aria-label={`Play / Cut saved ${scene.name}`} title="Apply saved scene to Live; keep Draft edits" onClick={() => state.cutScene(scene.id)}>Cut</button>
+              </li>
+            ))}
+            {scenes.length === 0 && <li className="scene-empty">No matching scenes.</li>}
+          </ul>
+          <div className="scene-actions">
+            <button disabled={unavailable} onClick={() => { if (confirmDiscard()) void state.createScene(true) }}>New from live</button>
+            <button disabled={unavailable || !selected} onClick={() => { if (selected && confirmDiscard()) void state.duplicateScene(selected.id, true) }}>Duplicate saved</button>
+            <button disabled={unavailable || !state.deletedScene} onClick={() => void state.restoreDeleted()}>Undo delete</button>
+          </div>
+          {draft && (
+            <details className="scene-editor">
+              <summary>Draft: {draft.name} <span className={state.dirty ? 'scene-dirty' : ''}>{state.dirty ? '· Unsaved' : '· Saved'}</span></summary>
+              <fieldset disabled={unavailable}>
+                <label className="scene-field">Name
+                  <input aria-label="Draft scene name" value={draft.name} maxLength={120} onFocus={state.beginEdit} onChange={(event) => state.updateDraft({ name: event.target.value })} onBlur={state.endEdit} />
+                </label>
+                <label className="scene-field">Tags
+                  <input
+                    aria-label="Draft scene tags, comma separated"
+                    placeholder="Comma-separated tags"
+                    value={tagsEditing ? tagsText : draft.tags.join(', ')}
+                    maxLength={1000}
+                    onFocus={() => {
+                      setTagsText(draft.tags.join(', '))
+                      setTagsEditing(true)
+                      state.beginEdit()
+                    }}
+                    onChange={(event) => {
+                      setTagsText(event.target.value)
+                      state.updateDraft({ tags: event.target.value.split(',').map((tag) => tag.trim()).filter(Boolean) })
+                    }}
+                    onBlur={() => {
+                      setTagsEditing(false)
+                      state.endEdit()
+                    }}
+                  />
+                </label>
+                <label className="scene-check"><input type="checkbox" checked={draft.favorite} onChange={(event) => state.updateDraft({ favorite: event.target.checked })} />Favorite</label>
+                <div className="scene-actions">
+                  <button disabled={!state.dirty} onClick={() => void state.save()}>Save Draft</button>
+                  <button onClick={() => {
+                    const name = window.prompt('Save Draft as a new scene:', `${draft.name} copy`)
+                    if (name !== null) void state.saveAs(name)
+                  }}>Save as…</button>
+                  <button disabled={state.past.length === 0} onClick={state.undo}>Undo</button>
+                  <button disabled={state.future.length === 0} onClick={state.redo}>Redo</button>
+                </div>
+                <div className="scene-actions">
+                  <button onClick={state.previewDraft}>Preview draft</button>
+                  <button onClick={() => {
+                    if (!state.dirty || window.confirm('Replace Draft parameters with Live base values? You can Undo this capture.')) state.captureLive()
+                  }}>Capture live</button>
+                  <button
+                    disabled={!selected || selected.id === project.activeSceneId}
+                    title={selected?.id === project.activeSceneId ? 'Cut another saved scene before deleting this playing scene' : 'Delete saved scene; Undo delete is available'}
+                    onClick={() => {
+                      if (selected && window.confirm(`Delete saved scene “${selected.name}”${state.dirty ? ' and discard its unsaved Draft' : ''}?`)) void state.deleteScene(selected.id, true)
+                    }}
+                  >Delete</button>
+                </div>
+                {selected?.id === project.activeSceneId && <small>Playing scene protected: Cut another scene before deleting.</small>}
+              </fieldset>
+            </details>
+          )}
+        </>
+      )}
+      <div className="scene-control-mode" role="group" aria-label="Parameter control destination">
+        <button aria-pressed={state.controlMode === 'live'} onClick={() => state.setControlMode('live')}>Live controls</button>
+        <button aria-pressed={state.controlMode === 'draft'} disabled={unavailable || !draft} onClick={() => state.setControlMode('draft')}>Draft controls</button>
+      </div>
+      <p className="scene-help">Save writes Draft, never Live or transient LFO values. Preview / Cut changes output. MIDI, keys and global controls always change Live.</p>
+    </section>
+  )
+}

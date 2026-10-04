@@ -1,0 +1,397 @@
+import { create } from 'zustand'
+import { getParam, normalizeParamValue } from '../control/params'
+import { applySceneValues, captureSceneValues } from '../control/store'
+import { createScene as newScene, createWorkspace } from './defaults'
+import { MAX_IMPORT_BYTES, parseProject, parseScene, parseWorkspace } from './schema'
+import { sceneRepository } from './repository'
+import type { ProjectDocument, RecoveryDraft, SceneDocument, SceneRepository, WorkspaceDocument } from './types'
+
+interface SceneState {
+  status: 'loading' | 'ready' | 'error'
+  workspace: WorkspaceDocument | null
+  draft: SceneDocument | null
+  dirty: boolean
+  busy: boolean
+  error: string | null
+  controlMode: 'live' | 'draft'
+  previewing: boolean
+  past: SceneDocument[]
+  future: SceneDocument[]
+  deletedScene: SceneDocument | null
+  pendingRecovery: RecoveryDraft | null
+  initialize: () => Promise<void>
+  selectScene: (id: string, discard?: boolean) => void
+  selectProject: (id: string, discard?: boolean) => void
+  updateDraft: (patch: Partial<Pick<SceneDocument, 'name' | 'tags' | 'favorite'>>) => void
+  setDraftParam: (id: string, value: number) => void
+  beginEdit: () => void
+  endEdit: () => void
+  undo: () => void
+  redo: () => void
+  save: () => Promise<void>
+  saveAs: (name?: string) => Promise<void>
+  createScene: (discard?: boolean) => Promise<void>
+  duplicateScene: (id: string, discard?: boolean) => Promise<void>
+  deleteScene: (id: string, discard?: boolean) => Promise<void>
+  restoreDeleted: () => Promise<void>
+  cutScene: (id: string) => void
+  previewDraft: () => void
+  captureLive: () => void
+  setControlMode: (mode: 'live' | 'draft') => void
+  restoreRecovery: () => void
+  discardRecovery: () => void
+  exportProject: () => string
+  importProject: (json: string, discard?: boolean) => Promise<void>
+  clearError: () => void
+  flushRecovery: () => Promise<void>
+}
+
+interface LiveControls {
+  capture: () => Record<string, number>
+  apply: (values: Record<string, number>) => void
+}
+
+const HISTORY_LIMIT = 50
+const RECOVERY_DELAY = 300
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+export function currentProject(workspace: WorkspaceDocument): ProjectDocument {
+  const project = workspace.projects.find((item) => item.id === workspace.activeProjectId)
+  if (!project) throw new Error('Active project not found')
+  return project
+}
+
+function sceneIn(project: ProjectDocument, id: string): SceneDocument {
+  const scene = project.scenes.find((item) => item.id === id)
+  if (!scene) throw new Error('Scene not found')
+  return scene
+}
+
+function sameScene(a: SceneDocument, b: SceneDocument): boolean {
+  return a.name === b.name && a.favorite === b.favorite
+    && JSON.stringify(a.tags) === JSON.stringify(b.tags)
+    && Object.keys(a.values).every((id) => a.values[id] === b.values[id])
+}
+
+function replaceProject(workspace: WorkspaceDocument, project: ProjectDocument): WorkspaceDocument {
+  return { ...workspace, projects: workspace.projects.map((item) => item.id === project.id ? project : item) }
+}
+
+export function createSceneStore(
+  repository: SceneRepository = sceneRepository,
+  live: LiveControls = { capture: captureSceneValues, apply: applySceneValues },
+) {
+  let initialization: Promise<void> | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let writes: Promise<void> = Promise.resolve()
+  let grouping = false
+  let groupRecorded = false
+  let deletedIndex = 0
+  let allowEditingDuringSave = false
+
+  function queueSave(workspace: WorkspaceDocument): Promise<void> {
+    const snapshot = parseWorkspace(workspace)
+    const operation = writes.then(() => repository.save(snapshot))
+    writes = operation.catch(() => {}) // A failed transaction must not poison later explicit retries.
+    return operation
+  }
+
+  return create<SceneState>((set, get) => {
+    const fail = (error: unknown) => set({ error: message(error) })
+    const ready = () => {
+      const state = get()
+      if (state.status !== 'ready' || !state.workspace || !state.draft) throw new Error('Scene library is not ready')
+      if (state.pendingRecovery) throw new Error('Restore or discard the recovered draft first')
+      if (state.busy && !allowEditingDuringSave) throw new Error('A library change is still being saved')
+      return { ...state, workspace: state.workspace, draft: state.draft }
+    }
+    const idle = () => {
+      const state = ready()
+      if (state.busy) throw new Error('A save is still in progress')
+      return state
+    }
+    const allowDiscard = (discard: boolean) => {
+      if (get().dirty && !discard) throw new Error('Save the draft or confirm discarding it first')
+    }
+    const clearGrouping = () => { grouping = false; groupRecorded = false }
+    const recoverySnapshot = (): WorkspaceDocument | null => {
+      const state = get()
+      if (!state.workspace) return null
+      const recovery = state.pendingRecovery ?? (state.dirty && state.draft
+        ? { projectId: state.workspace.activeProjectId, scene: state.draft } : null)
+      return { ...state.workspace, recovery }
+    }
+    const scheduleRecovery = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => { void get().flushRecovery() }, RECOVERY_DELAY)
+    }
+    const edit = (draft: SceneDocument) => {
+      const state = ready()
+      if (sameScene(draft, state.draft)) return
+      const saved = sceneIn(currentProject(state.workspace), draft.id)
+      const record = !grouping || !groupRecorded
+      set({
+        draft, dirty: !sameScene(draft, saved), future: [],
+        past: record ? [...state.past, state.draft].slice(-HISTORY_LIMIT) : state.past,
+      })
+      if (grouping) groupRecorded = true
+      scheduleRecovery()
+    }
+    const withErrors = (operation: () => void) => {
+      try { operation() } catch (error) { fail(error) }
+    }
+    const persistChange = async (
+      workspace: WorkspaceDocument,
+      onCommit: () => void,
+      options: { allowDraftEditing?: boolean } = {},
+    ) => {
+      clearTimeout(timer)
+      allowEditingDuringSave = options.allowDraftEditing ?? false
+      set({ busy: true, error: null })
+      try {
+        await queueSave(workspace)
+        onCommit()
+      } catch (error) {
+        fail(error)
+      } finally {
+        allowEditingDuringSave = false
+        set({ busy: false })
+        // Edits made while the transaction was pending belong to a later recovery write.
+        scheduleRecovery()
+      }
+    }
+    const addScene = async (scene: SceneDocument) => {
+      const state = idle()
+      const project = currentProject(state.workspace)
+      const nextProject = parseProject({ ...project, scenes: [...project.scenes, scene], updatedAt: new Date().toISOString() })
+      const next = { ...replaceProject(state.workspace, nextProject), selectedSceneId: scene.id, recovery: null }
+      await persistChange(next, () => {
+        clearGrouping()
+        set({ workspace: next, draft: scene, dirty: false, past: [], future: [] })
+      })
+    }
+
+    return {
+      status: 'loading', workspace: null, draft: null, dirty: false, busy: false,
+      error: null, controlMode: 'live', previewing: false, past: [], future: [],
+      deletedScene: null, pendingRecovery: null,
+
+      initialize: () => {
+        if (get().status === 'ready') return Promise.resolve()
+        if (initialization) return initialization
+        set({ status: 'loading', error: null })
+        initialization = (async () => {
+          try {
+            const stored = await repository.load()
+            const workspace = stored ? parseWorkspace(stored) : createWorkspace()
+            if (!stored) await queueSave(workspace)
+            const project = currentProject(workspace)
+            const draft = sceneIn(project, workspace.selectedSceneId)
+            live.apply(sceneIn(project, project.activeSceneId).values)
+            set({ status: 'ready', workspace, draft, pendingRecovery: workspace.recovery, dirty: false })
+          } catch (error) {
+            set({ status: 'error', error: message(error) })
+          } finally {
+            initialization = null
+          }
+        })()
+        return initialization
+      },
+
+      selectScene: (id, discard = false) => withErrors(() => {
+        const state = idle()
+        if (state.workspace.selectedSceneId === id && !discard) return
+        allowDiscard(discard)
+        const draft = sceneIn(currentProject(state.workspace), id)
+        clearGrouping()
+        set({ workspace: { ...state.workspace, selectedSceneId: id, recovery: null }, draft, dirty: false, past: [], future: [], error: null })
+        scheduleRecovery()
+      }),
+      selectProject: (id, discard = false) => withErrors(() => {
+        const state = idle()
+        allowDiscard(discard)
+        const project = state.workspace.projects.find((item) => item.id === id)
+        if (!project) throw new Error('Project not found')
+        const draft = sceneIn(project, project.activeSceneId)
+        live.apply(draft.values)
+        clearGrouping()
+        set({
+          workspace: { ...state.workspace, activeProjectId: id, selectedSceneId: draft.id, recovery: null },
+          draft, dirty: false, past: [], future: [], deletedScene: null, previewing: false, error: null,
+        })
+        scheduleRecovery()
+      }),
+      updateDraft: (patch) => withErrors(() => {
+        const state = ready()
+        if (patch.name !== undefined && patch.name.length > 120) throw new Error('Scene name must be at most 120 characters')
+        const tags = patch.tags?.map((tag) => tag.trim()).filter(Boolean)
+        if (tags && (tags.length > 32 || tags.some((tag) => tag.length > 40))) throw new Error('Use at most 32 tags, each at most 40 characters')
+        edit({ ...state.draft, ...patch, ...(tags ? { tags: [...new Set(tags)] } : {}) })
+      }),
+      setDraftParam: (id, value) => withErrors(() => {
+        const state = ready()
+        const def = getParam(id)
+        if (def.scope === 'global') throw new Error('Global controls cannot be stored in a scene')
+        edit({ ...state.draft, values: { ...state.draft.values, [id]: normalizeParamValue(def, value) } })
+      }),
+      beginEdit: () => { grouping = true; groupRecorded = false },
+      endEdit: clearGrouping,
+      undo: () => withErrors(() => {
+        const state = ready()
+        const draft = state.past.at(-1)
+        if (!draft) return
+        clearGrouping()
+        set({ draft, dirty: !sameScene(draft, sceneIn(currentProject(state.workspace), draft.id)), past: state.past.slice(0, -1), future: [...state.future, state.draft] })
+        scheduleRecovery()
+      }),
+      redo: () => withErrors(() => {
+        const state = ready()
+        const draft = state.future.at(-1)
+        if (!draft) return
+        clearGrouping()
+        set({ draft, dirty: !sameScene(draft, sceneIn(currentProject(state.workspace), draft.id)), past: [...state.past, state.draft].slice(-HISTORY_LIMIT), future: state.future.slice(0, -1) })
+        scheduleRecovery()
+      }),
+      save: async () => {
+        try {
+          const state = idle()
+          const draftAtStart = state.draft
+          const project = currentProject(state.workspace)
+          const saved = parseScene({ ...draftAtStart, name: draftAtStart.name.trim(), revision: sceneIn(project, draftAtStart.id).revision + 1 })
+          const nextProject = { ...project, scenes: project.scenes.map((scene) => scene.id === saved.id ? saved : scene), updatedAt: new Date().toISOString() }
+          const next = { ...replaceProject(state.workspace, nextProject), recovery: null }
+          await persistChange(next, () => {
+            const current = get().draft!
+            const draft = current === draftAtStart ? saved : { ...current, revision: saved.revision }
+            set({ workspace: next, draft, dirty: !sameScene(draft, saved) })
+          }, { allowDraftEditing: true })
+        } catch (error) { fail(error) }
+      },
+      saveAs: async (name) => {
+        try {
+          const { draft } = idle()
+          await addScene(parseScene({ ...draft, id: crypto.randomUUID(), revision: 1, name: (name ?? `${draft.name || 'Scene'} copy`).slice(0, 120).trim() }))
+        } catch (error) { fail(error) }
+      },
+      createScene: async (discard = false) => {
+        try {
+          const state = idle()
+          allowDiscard(discard)
+          const name = `Scene ${currentProject(state.workspace).scenes.length + 1}`
+          await addScene(newScene(name, live.capture()))
+        } catch (error) { fail(error) }
+      },
+      duplicateScene: async (id, discard = false) => {
+        try {
+          const state = idle()
+          allowDiscard(discard)
+          const original = sceneIn(currentProject(state.workspace), id)
+          await addScene(parseScene({ ...original, id: crypto.randomUUID(), revision: 1, name: `${original.name.slice(0, 115)} copy` }))
+        } catch (error) { fail(error) }
+      },
+      deleteScene: async (id, discard = false) => {
+        try {
+          const state = idle()
+          allowDiscard(discard)
+          const project = currentProject(state.workspace)
+          if (project.activeSceneId === id) throw new Error('The playing scene cannot be deleted')
+          const deleted = sceneIn(project, id)
+          const index = project.scenes.indexOf(deleted)
+          const nextProject = { ...project, scenes: project.scenes.filter((scene) => scene.id !== id), updatedAt: new Date().toISOString() }
+          const selectedSceneId = state.workspace.selectedSceneId === id ? project.activeSceneId : state.workspace.selectedSceneId
+          const next = { ...replaceProject(state.workspace, nextProject), selectedSceneId, recovery: null }
+          await persistChange(next, () => {
+            deletedIndex = index
+            clearGrouping()
+            set({ workspace: next, draft: sceneIn(nextProject, selectedSceneId), dirty: false, past: [], future: [], deletedScene: deleted })
+          })
+        } catch (error) { fail(error) }
+      },
+      restoreDeleted: async () => {
+        try {
+          const state = idle()
+          const deleted = state.deletedScene
+          if (!deleted) return
+          const project = currentProject(state.workspace)
+          const scenes = [...project.scenes]
+          scenes.splice(deletedIndex, 0, deleted)
+          const next = replaceProject(state.workspace, { ...project, scenes, updatedAt: new Date().toISOString() })
+          await persistChange({ ...next, recovery: recoverySnapshot()?.recovery ?? null }, () => set({ workspace: next, deletedScene: null }))
+        } catch (error) { fail(error) }
+      },
+      cutScene: (id) => withErrors(() => {
+        const state = idle()
+        const project = currentProject(state.workspace)
+        const scene = sceneIn(project, id)
+        live.apply(scene.values)
+        set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: id }), previewing: false })
+        scheduleRecovery()
+      }),
+      previewDraft: () => withErrors(() => {
+        const state = idle()
+        live.apply(state.draft.values)
+        const project = currentProject(state.workspace)
+        set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: state.draft.id }), previewing: true })
+        scheduleRecovery()
+      }),
+      captureLive: () => withErrors(() => {
+        const state = ready()
+        clearGrouping()
+        edit({ ...state.draft, values: live.capture() })
+        set({ controlMode: 'draft' })
+      }),
+      setControlMode: (controlMode) => set({ controlMode }),
+      restoreRecovery: () => withErrors(() => {
+        const state = get()
+        if (!state.workspace || !state.pendingRecovery) return
+        const recovery = state.pendingRecovery
+        const project = state.workspace.projects.find((item) => item.id === recovery.projectId)
+        if (!project) throw new Error('Recovery project not found')
+        const saved = sceneIn(project, recovery.scene.id)
+        if (state.workspace.activeProjectId !== project.id) live.apply(sceneIn(project, project.activeSceneId).values)
+        set({
+          workspace: { ...state.workspace, activeProjectId: project.id, selectedSceneId: recovery.scene.id },
+          draft: recovery.scene, dirty: !sameScene(recovery.scene, saved), pendingRecovery: null,
+          past: [saved], future: [], controlMode: 'draft',
+        })
+        scheduleRecovery()
+      }),
+      discardRecovery: () => {
+        const state = get()
+        if (!state.workspace) return
+        set({ pendingRecovery: null, workspace: { ...state.workspace, recovery: null } })
+        scheduleRecovery()
+      },
+      exportProject: () => {
+        const state = ready()
+        return JSON.stringify(parseProject(currentProject(state.workspace)), null, 2)
+      },
+      importProject: async (json, discard = false) => {
+        try {
+          const state = idle()
+          allowDiscard(discard)
+          if (new TextEncoder().encode(json).byteLength > MAX_IMPORT_BYTES) throw new Error('Project file is too large')
+          const imported = parseProject(JSON.parse(json))
+          const project = { ...imported, id: crypto.randomUUID() }
+          const next = parseWorkspace({ ...state.workspace, projects: [...state.workspace.projects, project], activeProjectId: project.id, selectedSceneId: project.activeSceneId, recovery: null })
+          await persistChange(next, () => {
+            const draft = sceneIn(project, project.activeSceneId)
+            live.apply(draft.values)
+            clearGrouping()
+            set({ workspace: next, draft, dirty: false, past: [], future: [], deletedScene: null, previewing: false })
+          })
+        } catch (error) { fail(error) }
+      },
+      clearError: () => set({ error: null }),
+      flushRecovery: async () => {
+        clearTimeout(timer)
+        if (get().busy || get().status !== 'ready') return
+        const snapshot = recoverySnapshot()
+        if (!snapshot) return
+        try { await queueSave(snapshot) } catch (error) { fail(error) }
+      },
+    }
+  })
+}
+
+export const useSceneStore = createSceneStore()

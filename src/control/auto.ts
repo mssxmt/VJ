@@ -12,9 +12,15 @@ const ONSETS_PER_REGEN = 16
 
 export function AutoPilot() {
   const onsetCount = useRef(0)
+  const sceneEpoch = useRef(useParamStore.getState().sceneEpoch)
 
   useFrame((state) => {
     const t = state.clock.elapsedTime
+    const epoch = useParamStore.getState().sceneEpoch
+    if (sceneEpoch.current !== epoch) {
+      sceneEpoch.current = epoch
+      onsetCount.current = 0
+    }
     // This component is the sole writer to the modulation map, so clear it
     // every frame and re-set only the active sub-modes. That way a disabled
     // sub-mode leaves no stale modulation behind (no leftover spin/stretch/etc).

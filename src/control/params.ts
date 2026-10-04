@@ -10,6 +10,11 @@ export interface ParamDef {
   step?: number
   /** Treated as on/off toggle in UI (min=0, max=1). */
   toggle?: boolean
+  scope: 'layer' | 'scene' | 'global'
+  kind: 'continuous' | 'integer' | 'toggle'
+  structural: boolean
+  modulatable: boolean
+  randomizable: boolean
 }
 
 /** Upper bound of simultaneously tracked HUD parts. hud.targets ranges over it
@@ -17,7 +22,7 @@ export interface ParamDef {
  *  registry keeps zero three/DOM imports. */
 export const MAX_TRACKED = 8
 
-export const PARAMS: readonly ParamDef[] = [
+const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'modulatable' | 'randomizable'>[] = [
   // machine
   { id: 'machine.pattern', label: 'Pattern', group: 'machine', min: 0, max: 1, default: 0, step: 1, toggle: true },
   { id: 'machine.seed', label: 'Seed', group: 'machine', min: 0, max: 9999, default: 1, step: 1 },
@@ -74,6 +79,34 @@ export const PARAMS: readonly ParamDef[] = [
   { id: 'auto.effects', label: 'Auto Effects', group: 'auto', min: 0, max: 1, default: 1, toggle: true },
   { id: 'auto.camera', label: 'Auto Camera', group: 'auto', min: 0, max: 1, default: 1, toggle: true },
 ]
+
+const STRUCTURAL_IDS: Record<string, true> = {
+  'machine.pattern': true, 'machine.seed': true, 'machine.complexity': true,
+  'machine.partCount': true, 'machine.symmetry': true, 'machine.scaleSpread': true,
+}
+
+export const PARAMS: readonly ParamDef[] = definitions.map((def) => {
+  // Input configuration and momentary performance controls never belong to a scene.
+  const global = def.group === 'audio' || def.id === 'hud.recBurnIn'
+    || def.id === 'auto.master' || def.id === 'punch.trigger'
+  const scope = global ? 'global' : def.group === 'machine' ? 'layer' : 'scene'
+  const kind = def.toggle ? 'toggle' : def.step === 1 ? 'integer' : 'continuous'
+  const structural = STRUCTURAL_IDS[def.id] === true
+  return {
+    ...def, scope, kind, structural,
+    modulatable: !global && !structural && kind === 'continuous',
+    randomizable: !global && def.group !== 'auto',
+  }
+})
+
+export const SCENE_PARAMS = PARAMS.filter((def) => def.scope !== 'global')
+
+export function normalizeParamValue(def: ParamDef, value: number): number {
+  if (!Number.isFinite(value)) throw new Error(`${def.label} must be a finite number`)
+  const clamped = Math.min(def.max, Math.max(def.min, value))
+  if (def.toggle) return clamped > 0.5 ? 1 : 0
+  return def.step ? Math.min(def.max, Math.max(def.min, Math.round(clamped / def.step) * def.step)) : clamped
+}
 
 const byId = new Map(PARAMS.map((p) => [p.id, p]))
 

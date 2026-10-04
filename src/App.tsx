@@ -12,6 +12,7 @@ import { HudLayer } from './hud/HudLayer'
 import { AutoPilot } from './control/auto'
 import { Panel } from './ui/Panel'
 import { audioEngine } from './audio/engine'
+import { useSceneStore } from './scenes/store'
 
 function AudioUpdater() {
   // Run audio analysis once per frame before consumers read audioFrame
@@ -45,6 +46,27 @@ function StudioEnv() {
 }
 
 export default function App() {
+  useEffect(() => {
+    void useSceneStore.getState().initialize()
+    const flush = () => { void useSceneStore.getState().flushRecovery() }
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      const { dirty, busy } = useSceneStore.getState()
+      if (dirty || busy) {
+        event.preventDefault()
+        event.returnValue = ''
+      }
+      flush()
+    }
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush() }
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('beforeunload', beforeUnload)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('beforeunload', beforeUnload)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
   return (
     <>
       <Canvas camera={{ position: [0, 2, 8], fov: 50 }} gl={{ antialias: true }}>

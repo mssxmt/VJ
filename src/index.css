@@ -1,7 +1,7 @@
 html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
 
 .panel {
-  position: fixed; top: 12px; left: 12px; width: 320px; max-height: calc(100vh - 24px);
+  position: fixed; top: 12px; left: 12px; width: min(340px, calc(100vw - 46px)); max-height: calc(100dvh - 46px);
   overflow-y: auto; background: rgba(10, 10, 12, 0.85); color: #ddd;
   font: 12px/1.5 'SF Mono', ui-monospace, monospace; padding: 10px;
   border: 1px solid #333; border-radius: 4px; backdrop-filter: blur(8px); z-index: 10;
@@ -31,3 +31,43 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .rec-btn.rec-on { background:#e0244a !important; color:#fff !important; animation: recpulse 1.1s ease-in-out infinite; }
 .rec-hint { color:#888; font-size:11px; }
 @keyframes recpulse { 0%,100%{ opacity:1; } 50%{ opacity:0.55; } }
+
+.panel button:disabled { opacity: 0.45; cursor: not-allowed; }
+.panel :focus-visible { outline: 2px solid #4af; outline-offset: 2px; }
+.panel input, .panel select { font: inherit; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.file-btn:focus-within { outline: 2px solid #4af; outline-offset: 2px; }
+.param-row { min-height: 26px; }
+.param-row input[type='range'] { min-width: 0; margin: 0; }
+.param-global { display: block; color: #a3b3c4; font-size: 9px; line-height: 1; }
+.scene-library { border-block: 1px solid #444; margin-top: 8px; padding: 7px 0; }
+.scene-toolbar { display: flex; gap: 5px; align-items: center; margin-bottom: 5px; }
+.scene-toolbar > input, .scene-project { flex: 1; min-width: 0; }
+.scene-library input:not([type='checkbox']), .scene-library select {
+  box-sizing: border-box; width: 100%; min-width: 0; background: #17191d; color: #eee;
+  border: 1px solid #555; border-radius: 3px; padding: 3px 5px;
+}
+.scene-toolbar button { padding-inline: 5px; }
+.scene-check { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.scene-check input { margin: 0; accent-color: #4af; }
+.scene-output { color: #8ddd9f; margin: 4px 0; overflow-wrap: anywhere; }
+.scene-list { list-style: none; margin: 0 0 6px; padding: 0; max-height: 112px; overflow-y: auto; }
+.scene-list li { display: flex; align-items: stretch; gap: 5px; margin-bottom: 3px; }
+.scene-list .scene-select { flex: 1; min-width: 0; padding: 3px 6px; text-align: left; }
+.scene-list .scene-select.selected { border-color: #4af; background: #162c3d; }
+.scene-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-select small { display: block; color: #a9b9c9; font-size: 10px; }
+.scene-empty { color: #aaa; padding: 5px; }
+.scene-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0; }
+.scene-actions button { padding-inline: 6px; }
+.scene-editor { margin: 5px 0; }
+.scene-editor summary { cursor: pointer; overflow-wrap: anywhere; }
+.scene-editor fieldset { border: 0; padding: 5px 0 0; margin: 0; min-width: 0; }
+.scene-field { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 5px; align-items: center; margin-bottom: 5px; }
+.scene-dirty { color: #ffc26b; }
+.scene-recovery { border: 1px solid #a87832; border-radius: 3px; padding: 6px; margin: 5px 0; color: #ffc26b; overflow-wrap: anywhere; }
+.scene-control-mode { display: flex; gap: 5px; margin-top: 7px; }
+.scene-control-mode button { flex: 1; }
+.scene-control-mode button[aria-pressed='true'] { background: #4af; border-color: #4af; color: #000; }
+.scene-help { margin: 5px 0 0; font-size: 10px; line-height: 1.4; color: #a3a3ac; }
+.scene-library .error { overflow-wrap: anywhere; }

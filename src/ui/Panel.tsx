@@ -5,8 +5,19 @@ import { audioEngine } from '../audio/engine'
 import { useMidiStore } from '../midi/midi'
 import { handleKey, handleKeyUp } from '../control/keyboard'
 import { recorder, type RecFormat } from '../recorder'
+import { SceneLibrary } from './SceneLibrary'
 
 const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud']
+
+const TOGGLE_KEYS: Readonly<Record<string, boolean>> = {
+  h: true, f: true, ' ': true, g: true, b: true, e: true, p: true, t: true,
+}
+
+function isEditingText(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (target.closest('textarea, select, [contenteditable]:not([contenteditable="false"])')) return true
+  return target instanceof HTMLInputElement && target.type !== 'range'
+}
 
 /** Control overlay: audio source, recording, group tabs, param sliders, keys. */
 export function Panel() {
@@ -82,15 +93,27 @@ export function Panel() {
   useEffect(() => {
     useMidiStore.getState().init().catch((e: Error) => setError(`MIDI: ${e.message}`))
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement && (e.target as HTMLInputElement).type !== 'range') return
-      if (e.key === 'h') return setVisible((v) => !v)
-      if (e.key === 'f') return void document.documentElement.requestFullscreen().catch(() => {})
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey || isEditingText(e.target)) return
+      if (e.key === ' ' && e.target instanceof Element && e.target.closest('button, summary, a[href]')) return
+      if (e.repeat && TOGGLE_KEYS[e.key]) { e.preventDefault(); return }
+      if (e.key === 'h') { e.preventDefault(); setVisible((v) => !v); return }
+      if (e.key === 'f') { e.preventDefault(); void document.documentElement.requestFullscreen().catch(() => {}); return }
       if (handleKey(e.key)) e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
-    const onKeyUp = (e: KeyboardEvent) => { if (e.target instanceof HTMLInputElement && (e.target as HTMLInputElement).type !== 'range') return; if (handleKeyUp(e.key)) e.preventDefault() }
+    const onKeyUp = (e: KeyboardEvent) => {
+      // Releasing a hold must work even when focus or modifier keys changed.
+      if (e.code === 'KeyO' || e.key.toLowerCase() === 'o') handleKeyUp('o')
+    }
+    const releaseHold = () => { handleKeyUp('o') }
     window.addEventListener('keyup', onKeyUp)
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp) }
+    window.addEventListener('blur', releaseHold)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', releaseHold)
+      releaseHold()
+    }
   }, [])
 
   if (!visible) return null
@@ -103,6 +126,7 @@ export function Panel() {
           value={selectValue}
           onChange={(e) => onDeviceChange(e.target.value)}
           title="Audio input device (select to start)"
+          aria-label="Audio input device"
         >
           <option value="off">— input off —</option>
           <option value="">Default input</option>
@@ -117,7 +141,8 @@ export function Panel() {
           <input
             type="file"
             accept="audio/*"
-            hidden
+            className="sr-only"
+            aria-label="Load audio file"
             onChange={(e) => {
               const f = e.target.files?.[0]
               if (f) audioEngine.playFile(f).then(() => setSource(f.name), (e2) => setError(e2.message))
@@ -136,6 +161,7 @@ export function Panel() {
           onChange={(e) => setFormat(e.target.value as RecFormat)}
           disabled={recording}
           title="Recording format"
+          aria-label="Recording format"
         >
           <option value="webm">WebM</option>
           <option value="mp4">MP4</option>
@@ -144,6 +170,7 @@ export function Panel() {
       </div>
       {error && <div className="error">{error}</div>}
       {learning && <div className="learn-hint">Move a MIDI control to assign…</div>}
+      <SceneLibrary />
       <div className="tabs">
         {GROUPS.map((g) => (
           <button key={g} className={tab === g ? 'active' : ''} onClick={() => setTab(g)}>

@@ -6,7 +6,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-import { effectiveValue } from '../control/store'
+import { effectiveValue, useParamStore } from '../control/store'
 import { audioFrame } from '../audio/frame'
 import { createRng } from '../lib/random'
 
@@ -19,12 +19,19 @@ export function CameraRig() {
   // Un-punched base radius: set on AUTO cuts (random) or tracks camera.distance
   // in manual mode. The punch factor scales this every frame after update().
   const baseRadius = useRef(effectiveValue('camera.distance'))
+  const sceneEpoch = useRef(useParamStore.getState().sceneEpoch)
 
   useFrame((state) => {
     const auto = effectiveValue('auto.master') > 0.5 && effectiveValue('auto.camera') > 0.5
     const baseDist = effectiveValue('camera.distance')
     const t = state.clock.elapsedTime
     const p = audioFrame.punch * effectiveValue('punch.strength')
+    const epoch = useParamStore.getState().sceneEpoch
+    if (sceneEpoch.current !== epoch) {
+      sceneEpoch.current = epoch
+      baseRadius.current = baseDist
+      lastCut.current = t
+    }
 
     controls.current.autoRotate = true
     controls.current.autoRotateSpeed = effectiveValue('camera.orbitSpeed') * 10
