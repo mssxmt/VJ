@@ -20,10 +20,9 @@ import { createPanelTexture } from './panelTexture'
 import { createRng, range } from '../lib/random'
 import { audioFrame } from '../audio/frame'
 import { BAND_COUNT, HIGH_BAND } from '../audio/bands'
-import { useParamStore, effectiveValue } from '../control/store'
-import { machineOrientation } from './orientation'
-import { hudTracking } from '../hud/tracking'
+import { useParamStore } from '../control/store'
 import { MAX_TRACKED } from '../control/params'
+import { useDeck } from '../render/DeckContext'
 
 // --- Part geometries -------------------------------------------------------
 // bolt: revolved rivet profile (head + shaft).
@@ -173,16 +172,9 @@ const WIRE_HOST_PROPS = {
   polygonOffsetFactor: 1,
   polygonOffsetUnits: 1,
 } as const
-
-// Shared wire overlay material: one instance drives every edge overlay, so
-// per-frame opacity rides a single material update. No toneMapped flag: AGX
-// runs as a postprocessing effect, so the material-level flag is a no-op here.
-const WIRE_MAT = new THREE.LineBasicMaterial({
-  color: '#9fc2d8',
-  transparent: true,
-  opacity: 0.35,
-  depthWrite: false,
-})
+// Wire overlay material is owned per deck instance (its opacity is animated
+// every frame); no toneMapped flag: AGX runs as a postprocessing effect, so
+// the material-level flag is a no-op here.
 // Lazy per-type edge geometries. Only faceted types get overlays: EdgesGeometry
 // at a 30° threshold yields nothing legible on smooth tubes/rings/lathes.
 const EDGE_GEOS = new Map<string, THREE.EdgesGeometry>()
@@ -241,6 +233,7 @@ function buildScatter(copies: number, flat: FlatPart[]): Scatter[] {
 }
 
 export function MachineObject() {
+  const deck = useDeck()
   const values = useParamStore((s) => s.values)
   const config: MachineConfig = {
     seed: values['machine.seed'],
@@ -282,6 +275,17 @@ export function MachineObject() {
   const matRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([])
   // Root group ref: spun by machine.spinX/Y/Z so MIDI can tumble the object
   // in any direction (and AUTO drives these via LFO).
+  const wireMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#9fc2d8',
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+      }),
+    [],
+  )
+  useEffect(() => () => wireMat.dispose(), [wireMat])
   const rootRef = useRef<THREE.Group>(null!)
   // Per-mesh scatter envelopes. Recreated (zeroed) when the part set changes.
   const env = useMemo(() => new Float32Array(copies.length * flat.length), [copies, flat])
@@ -366,16 +370,16 @@ export function MachineObject() {
         rng(),
     }))
     scored.sort((a, b) => b.score - a.score)
-    hudTracking.parts = scored.slice(0, MAX_TRACKED).flatMap(({ i }) => {
+    deck.tracking.parts = scored.slice(0, MAX_TRACKED).flatMap(({ i }) => {
       const mesh = meshRefs.current[i]
       const fp = flat[i]
       return mesh
         ? [{ mesh, partId: fp.part.id, band: fp.part.reactivity.band, flatIndex: i, poseStamp: 0 }]
         : []
     })
-    hudTracking.generation++
+    deck.tracking.generation++
     return () => {
-      hudTracking.parts = []
+      deck.tracking.parts = []
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mirror flat's structural deps
   }, [flat])
@@ -389,13 +393,13 @@ export function MachineObject() {
   const writeIdx = useRef(0)
 
   useFrame((state, delta) => {
-    const reactivity = effectiveValue('machine.reactivity')
+    const reactivity = deck.read('machine.reactivity')
 
     if (config.pattern === 'machine') {
       // Convulsion: quantized instantaneous reconfiguration on onsets — the
       // Gantz-Graf motion signature. Scatter keeps easing on top of whichever
       // pose is active.
-      const convulse = effectiveValue('machine.convulse')
+      const convulse = deck.read('machine.convulse')
       if (
         convulse > 0 &&
         shouldConvulse(convClock.current, state.clock.elapsedTime, audioFrame.onset)
@@ -405,7 +409,7 @@ export function MachineObject() {
         convulsePoses(poseIdx, poseCounts, copies.length, convulse * 0.5, eventSeed, poseDamp)
         // Stamp only the tracked parts whose copy-0 mesh actually switched —
         // HudLayer re-acquires those brackets and leaves the rest locked.
-        for (const tp of hudTracking.parts) {
+        for (const tp of deck.tracking.parts) {
           if (poseIdx[tp.flatIndex] !== prevPose[tp.flatIndex]) {
             tp.poseStamp = convClock.current.count
           }
@@ -413,26 +417,26 @@ export function MachineObject() {
       }
       // Wire overlay: one shared material, band-lit so the edges pulse with
       // the highs and spike on onsets.
-      const wires = effectiveValue('machine.wires')
-      WIRE_MAT.opacity =
+      const wires = deck.read('machine.wires')
+      wireMat.opacity =
         wires * (0.22 + Math.min(0.78, audioFrame.bands[HIGH_BAND] * 0.9 + audioFrame.onsetEnv * 0.35))
-      WIRE_MAT.visible = wires > 0.01
+      wireMat.visible = wires > 0.01
     }
 
     if (rootRef.current) {
       const d = Math.min(delta, 0.05) // clamp to avoid jumps on tab refocus
       // Tumble from the spin params (base + AUTO modulation).
-      rootRef.current.rotation.x += effectiveValue('machine.spinX') * d
-      rootRef.current.rotation.y += effectiveValue('machine.spinY') * d
-      rootRef.current.rotation.z += effectiveValue('machine.spinZ') * d
+      rootRef.current.rotation.x += deck.read('machine.spinX') * d
+      rootRef.current.rotation.y += deck.read('machine.spinY') * d
+      rootRef.current.rotation.z += deck.read('machine.spinZ') * d
       // Stretch glitch: violently elongate the whole machine vertically (V)
       // or horizontally (H). 0 = none, 1 = ~20x absurd stretch.
-      const sV = effectiveValue('effects.stretchV')
-      const sH = effectiveValue('effects.stretchH')
+      const sV = deck.read('effects.stretchV')
+      const sH = deck.read('effects.stretchH')
       rootRef.current.scale.set(1 + sH * 19, 1 + sV * 19, 1 + sH * 19)
       // Publish the tumble orientation so world-space effects (EMP beam) can
       // follow the machine's facing instead of being locked to world axes.
-      machineOrientation.quaternion.copy(rootRef.current.quaternion)
+      deck.orientation.quaternion.copy(rootRef.current.quaternion)
     }
 
     // Record this frame's audio into the history ring buffer.
@@ -534,7 +538,7 @@ export function MachineObject() {
                     mesh transform, so the overlay follows scatter/convulsions
                     with zero extra per-frame work. */}
                 {wireSet.has(fi) && (
-                  <lineSegments geometry={edgesFor(fp.part.type)} material={WIRE_MAT} />
+                  <lineSegments geometry={edgesFor(fp.part.type)} material={wireMat} />
                 )}
               </mesh>
             )

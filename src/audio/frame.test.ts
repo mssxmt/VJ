@@ -15,10 +15,4 @@ describe('audioFrame', () => {
     expect(audioFrame.bands.length).toBe(BAND_COUNT)
   })
 
-  it('exposes punch starting at 0 and decayFrame leaves it untouched', () => {
-    expect(audioFrame.punch).toBe(0)
-    const f = { ...audioFrame, punch: 0.7 }
-    decayFrame(f, 0.5)
-    expect(f.punch).toBe(0.7) // punch is user-driven, not audio-decayed
-  })
 })

@@ -29,7 +29,7 @@ import type {
   GlitchEffect,
   ScanlineEffect,
 } from 'postprocessing'
-import { effectiveValue } from '../control/store'
+import { useDeck } from '../render/DeckContext'
 import { audioFrame } from '../audio/frame'
 import { HIGH_BAND } from '../audio/bands'
 import { FisheyeEffect } from './FisheyeEffect'
@@ -38,23 +38,26 @@ import { HudOverlayEffect } from './HudOverlayEffect'
 
 /** Loosely typed wrapEffect handle: the uniforms Map is the stable surface. */
 type UniformsRef = { uniforms: Map<string, { value: number }> }
+/** Same handle but with an unconstrained uniform value (the HUD texture). */
+type TextureUniformsRef = { uniforms: Map<string, { value: unknown }> }
 
 export function Effects() {
+  const deck = useDeck()
   const bloom = useRef<BloomEffect>(null)
   const chroma = useRef<ChromaticAberrationEffect>(null)
   const glitch = useRef<GlitchEffect>(null)
   const scan = useRef<ScanlineEffect>(null)
   const fisheye = useRef<UniformsRef>(null)
   const grain = useRef<UniformsRef>(null)
-  const hud = useRef<UniformsRef>(null)
+  const hud = useRef<TextureUniformsRef>(null)
 
   useFrame((state) => {
-    const g = effectiveValue('effects.glitch')
+    const g = deck.read('effects.glitch')
     if (bloom.current) {
-      bloom.current.intensity = effectiveValue('effects.bloom') * (1 + audioFrame.bands[HIGH_BAND])
+      bloom.current.intensity = deck.read('effects.bloom') * (1 + audioFrame.bands[HIGH_BAND])
     }
     if (chroma.current) {
-      const c = effectiveValue('effects.chroma') * (0.002 + audioFrame.onsetEnv * 0.01)
+      const c = deck.read('effects.chroma') * (0.002 + audioFrame.onsetEnv * 0.01)
       chroma.current.offset.set(c, c * 0.6)
     }
     if (glitch.current) {
@@ -62,23 +65,27 @@ export function Effects() {
       glitch.current.mode =
         audioFrame.onsetEnv * g > 0.25 ? GlitchMode.CONSTANT_WILD : GlitchMode.DISABLED
     }
-    if (scan.current) scan.current.blendMode.opacity.value = effectiveValue('effects.scanline')
+    if (scan.current) scan.current.blendMode.opacity.value = deck.read('effects.scanline')
     // Barrel distortion rides the punch envelope; the mainUv displacement is
     // identity at 0, so a quiet frame costs nothing extra.
     if (fisheye.current) {
       fisheye.current.uniforms.get('intensity')!.value =
-        audioFrame.punch * effectiveValue('punch.warp')
+        deck.punch.value * deck.read('punch.warp')
     }
     if (grain.current) {
-      grain.current.uniforms.get('grain')!.value = effectiveValue('effects.grain')
-      grain.current.uniforms.get('vignette')!.value = effectiveValue('effects.vignette')
+      grain.current.uniforms.get('grain')!.value = deck.read('effects.grain')
+      grain.current.uniforms.get('vignette')!.value = deck.read('effects.vignette')
       // Wrapped on the CPU: the EffectPass-injected `time` grows unbounded and
       // erodes the grain hash precision over a long set.
       grain.current.uniforms.get('gvTime')!.value = state.clock.elapsedTime % 64
     }
     if (hud.current) {
+      // The deck's HUD texture is instance state; wrapEffect memoizes
+      // constructor args via JSON.stringify(props), so it cannot travel as a
+      // prop — assign the uniform imperatively each frame instead.
+      hud.current.uniforms.get('hudMap')!.value = deck.hudSurface().texture
       hud.current.uniforms.get('opacity')!.value =
-        effectiveValue('hud.visible') > 0.5 ? effectiveValue('hud.opacity') : 0
+        deck.read('hud.visible') > 0.5 ? deck.read('hud.opacity') : 0
     }
   })
 

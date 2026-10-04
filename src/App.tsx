@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -10,6 +10,8 @@ import { Effects } from './effects/Effects'
 import { CameraRig } from './camera/CameraRig'
 import { HudLayer } from './hud/HudLayer'
 import { AutoPilot } from './control/auto'
+import { effectiveValue } from './control/store'
+import { DeckContext, createDeckRuntime } from './render/DeckContext'
 import { Panel } from './ui/Panel'
 import { audioEngine } from './audio/engine'
 import { useSceneStore } from './scenes/store'
@@ -46,6 +48,8 @@ function StudioEnv() {
 }
 
 export default function App() {
+  // (base + AUTO modulation). A future deck B will carry its own reader.
+  const deck = useMemo(() => createDeckRuntime(effectiveValue), [])
   useEffect(() => {
     void useSceneStore.getState().initialize()
     const flush = () => { void useSceneStore.getState().flushRecovery() }
@@ -70,23 +74,25 @@ export default function App() {
   return (
     <>
       <Canvas camera={{ position: [0, 2, 8], fov: 50 }} gl={{ antialias: true }}>
-        <color attach="background" args={['#000000']} />
-        {/* Levels compensate for AGX tone mapping in the effect chain, which
-            compresses roughly a stop harder than the previous untonemapped output. */}
-        <ambientLight intensity={0.4} />
-        <directionalLight position={[5, 10, 5]} intensity={3.5} />
-        <pointLight position={[-5, -5, -5]} intensity={1} />
-        <AudioUpdater />
-        <StudioEnv />
-        <MachineObject />
-        <KickBurst />
-        <EmpBeam />
-        <Punch />
-        <CameraRig />
-        <AutoPilot />
-        <Effects />
-        {/* Last on purpose: its useFrame must see this frame's camera pose. */}
-        <HudLayer />
+        <DeckContext.Provider value={deck}>
+          <color attach="background" args={['#000000']} />
+          {/* Levels compensate for AGX tone mapping in the effect chain, which
+              compresses roughly a stop harder than the previous untonemapped output. */}
+          <ambientLight intensity={0.4} />
+          <directionalLight position={[5, 10, 5]} intensity={3.5} />
+          <pointLight position={[-5, -5, -5]} intensity={1} />
+          <AudioUpdater />
+          <StudioEnv />
+          <MachineObject />
+          <KickBurst />
+          <EmpBeam />
+          <Punch />
+          <CameraRig />
+          <AutoPilot />
+          <Effects />
+          {/* Last on purpose: its useFrame must see this frame's camera pose. */}
+          <HudLayer />
+        </DeckContext.Provider>
       </Canvas>
       <Panel />
     </>

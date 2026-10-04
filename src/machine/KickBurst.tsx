@@ -4,12 +4,12 @@
 //  - particles  : points flung outward and decaying (debris/spark burst)
 //  - flash      : a bright central glow sphere that pops and fades
 // All additive + toneMapped-off so they read as light, not solid geometry.
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { KICK_BAND } from '../audio/bands'
-import { effectiveValue } from '../control/store'
+import { useDeck } from '../render/DeckContext'
 
 // Kick = spectral-flux onset where the low band dominates.
 const KICK_LOW_GATE = 0.11
@@ -19,8 +19,12 @@ const RING_COUNT = 6
 const RING_GEO = new THREE.TorusGeometry(1, 0.035, 8, 56)
 
 const PARTICLE_COUNT = 240
-const PARTICLE_GEO = new THREE.BufferGeometry()
-PARTICLE_GEO.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PARTICLE_COUNT * 3), 3))
+
+function createParticleGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PARTICLE_COUNT * 3), 3))
+  return geo
+}
 
 const FLASH_GEO = new THREE.SphereGeometry(1, 16, 12)
 
@@ -37,6 +41,7 @@ interface Particle {
 }
 
 export function KickBurst() {
+  const deck = useDeck()
   const ringMeshes = useRef<THREE.Mesh[]>([])
   const lastKick = useRef(0)
   const nextRing = useRef(0)
@@ -45,6 +50,8 @@ export function KickBurst() {
   const flashRef = useRef<THREE.Mesh>(null!)
   const flashMatRef = useRef<THREE.MeshBasicMaterial>(null!)
   const pointsMatRef = useRef<THREE.PointsMaterial>(null!)
+  const particleGeo = useMemo(createParticleGeometry, [])
+  useEffect(() => () => particleGeo.dispose(), [particleGeo])
 
   const rings = useMemo<RingState[]>(() => {
     const Z = new THREE.Vector3(0, 0, 1)
@@ -70,9 +77,9 @@ export function KickBurst() {
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime
-    const wantRings = effectiveValue('effects.kickRings') > 0.5
-    const wantParticles = effectiveValue('effects.kickParticles') > 0.5
-    const wantFlash = effectiveValue('effects.kickFlash') > 0.5
+    const wantRings = deck.read('effects.kickRings') > 0.5
+    const wantParticles = deck.read('effects.kickParticles') > 0.5
+    const wantFlash = deck.read('effects.kickFlash') > 0.5
     const low = audioFrame.bands[KICK_BAND]
     const kick = audioFrame.onset && low > KICK_LOW_GATE && t - lastKick.current > MIN_INTERVAL
     if (kick) {
@@ -130,7 +137,7 @@ export function KickBurst() {
     // position buffer, and constrain the draw range so dead / never-spawned
     // points are never rendered. Drag + energy decay are frame-rate independent.
     if (pointsRef.current) {
-      const attr = PARTICLE_GEO.getAttribute('position') as THREE.BufferAttribute
+      const attr = particleGeo.getAttribute('position') as THREE.BufferAttribute
       const drag = Math.pow(0.94, delta * 60)
       let alive = 0
       for (let i = 0; i < particles.length; i++) {
@@ -144,7 +151,7 @@ export function KickBurst() {
         }
       }
       attr.needsUpdate = true
-      PARTICLE_GEO.setDrawRange(0, alive)
+      particleGeo.setDrawRange(0, alive)
       particleEnergy.current *= Math.pow(0.92, delta * 60)
       pointsRef.current.visible = wantParticles && alive > 0
       if (pointsMatRef.current) pointsMatRef.current.opacity = Math.min(1, particleEnergy.current)
@@ -185,7 +192,7 @@ export function KickBurst() {
         </mesh>
       ))}
 
-      <points ref={pointsRef} geometry={PARTICLE_GEO} visible={false}>
+      <points ref={pointsRef} geometry={particleGeo} visible={false}>
         <pointsMaterial
           ref={pointsMatRef}
           color={new THREE.Color('#cfeaff')}
