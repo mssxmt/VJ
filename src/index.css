@@ -71,3 +71,13 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .scene-control-mode button[aria-pressed='true'] { background: #4af; border-color: #4af; color: #000; }
 .scene-help { margin: 5px 0 0; font-size: 10px; line-height: 1.4; color: #a3a3ac; }
 .scene-library .error { overflow-wrap: anywhere; }
+.world-editor { margin: 5px 0; }
+.world-editor summary { cursor: pointer; overflow-wrap: anywhere; }
+.world-editor fieldset { border: 0; padding: 5px 0 0; margin: 0; min-width: 0; }
+.world-layer { border: 1px solid #3a3f46; border-radius: 3px; padding: 5px; margin: 5px 0; }
+.world-params { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; margin: 4px 0; }
+.world-params label, .world-number { display: contents; }
+.world-number span { color: #a3b3c4; font-size: 10px; align-self: center; }
+.world-number input { box-sizing: border-box; width: 100%; min-width: 0; background: #17191d; color: #eee; border: 1px solid #555; border-radius: 3px; padding: 2px 4px; font: inherit; }
+.world-vec { display: grid; grid-template-columns: 1fr; gap: 2px; }
+.world-editor input[type='color'] { width: 34px; height: 20px; padding: 0; border: 1px solid #555; background: #17191d; }

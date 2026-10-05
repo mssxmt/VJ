@@ -23,6 +23,8 @@ import { BAND_COUNT, HIGH_BAND } from '../audio/bands'
 import { useParamStore } from '../control/store'
 import { MAX_TRACKED } from '../control/params'
 import { useDeck } from '../render/DeckContext'
+import { useLookStore } from '../scenes/look'
+import type { Palette } from '../visuals/types'
 
 // --- Part geometries -------------------------------------------------------
 // bolt: revolved rivet profile (head + shaft).
@@ -110,18 +112,49 @@ const GEOMETRIES: Record<string, THREE.BufferGeometry> = {
   tendril: TENDRIL_GEO,
 }
 
-// Gantz-Graf dark chrome: the color mostly tints the environment reflection
-// (metalness 1), so "near-black" lives in these dark tints plus the darkened
-// panel albedo — pure #000 would kill the speculars that make chrome read.
-const COL_MAIN = new THREE.Color('#464b52')
-const COL_ACCENT = new THREE.Color('#33373d')
-// Cool-only emissive (the design language bans warm accents — the old #fff0c0
-// accent emissive predates that rule).
-const EMIT_MAIN = new THREE.Color('#cfe8ff')
-// Organism: fluid metal / liquid mercury — polished chrome, fully smooth.
-const COL_ORGANISM_MAIN = new THREE.Color('#cdd4dc')
-const COL_ORGANISM_ACCENT = new THREE.Color('#80868d')
-const EMIT_ORGANISM_MAIN = new THREE.Color('#cfe6ff')
+// Palette-driven colors: the machine surface tints its chrome by the scene
+// palette (metalness 1 means the color mostly tints the reflection, so dark
+// tints read as dark chrome). Fresh Color clones per call — a shared scratch
+// instance would be re-mutated by later JSX before React commits earlier ones.
+const _white = new THREE.Color('#ffffff')
+const _main = new THREE.Color()
+const _accent = new THREE.Color()
+const _emit = new THREE.Color()
+
+function materialProps(type: string, pattern: Pattern, palette: Palette) {
+  if (pattern === 'organism') {
+    // Fluid metal / liquid mercury: high-polish chrome, fully smooth. The
+    // palette lightens toward white — mercury reads bright by nature.
+    const accent = ORGANISM_ACCENT_TYPES.has(type)
+    _main.set(palette.main).lerp(_white, 0.6)
+    _accent.set(palette.accent).lerp(_white, 0.45)
+    _emit.set(palette.emission)
+    return {
+      color: (accent ? _accent : _main).clone(),
+      metalness: 1.0,
+      roughness: accent ? 0.3 : 0.12,
+      emissive: _emit.clone(),
+      flatShading: false,
+      transparent: false,
+      opacity: 1,
+      envMapIntensity: 0.7,
+    }
+  }
+  const accent = ACCENT_TYPES.has(type)
+  _main.set(palette.main)
+  _accent.set(palette.accent)
+  _emit.set(palette.emission)
+  return {
+    color: (accent ? _accent : _main).clone(),
+    metalness: 1.0,
+    roughness: accent ? 0.32 : 0.2,
+    emissive: _emit.clone(),
+    flatShading: !SMOOTH_TYPES.has(type),
+    transparent: false,
+    opacity: 1,
+    envMapIntensity: 1.0,
+  }
+}
 // Rounded parts render smooth-shaded (no flatShading); the rest stays faceted.
 // Organism types are all smooth.
 const SMOOTH_TYPES = new Set([
@@ -135,34 +168,6 @@ const ORGANISM_ACCENT_TYPES = new Set(['stalk', 'tendril'])
 // recognizable rather than a filler greeble.
 const TRACK_PREFERRED = new Set(['antenna', 'ring', 'spike', 'nucleus', 'bulb'])
 
-function materialProps(type: string, pattern: Pattern) {
-  if (pattern === 'organism') {
-    // Fluid metal / liquid mercury: high-polish chrome, fully smooth. Bloom
-    // + emissive pick up the cool highlights.
-    const accent = ORGANISM_ACCENT_TYPES.has(type)
-    return {
-      color: accent ? COL_ORGANISM_ACCENT : COL_ORGANISM_MAIN,
-      metalness: 1.0,
-      roughness: accent ? 0.3 : 0.12,
-      emissive: EMIT_ORGANISM_MAIN,
-      flatShading: false,
-      transparent: false,
-      opacity: 1,
-      envMapIntensity: 0.7,
-    }
-  }
-  const accent = ACCENT_TYPES.has(type)
-  return {
-    color: accent ? COL_ACCENT : COL_MAIN,
-    metalness: 1.0,
-    roughness: accent ? 0.32 : 0.2,
-    emissive: EMIT_MAIN,
-    flatShading: !SMOOTH_TYPES.has(type),
-    transparent: false,
-    opacity: 1,
-    envMapIntensity: 1.0,
-  }
-}
 
 /** Only wire-carrying meshes need their faces pushed back (z-fight with the
  *  edge overlay); offsetting every machine material would be a silent global
@@ -262,8 +267,14 @@ export function MachineObject() {
         position: [range(rng, -j, j), range(rng, -j, j), range(rng, -j, j)] as [number, number, number],
       }
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.seed, config.symmetry])
+  const palette = useLookStore((s) => s.palette)
+  const visible = values['machine.visible'] > 0.5
+  // Hide the primary object without unmounting: mesh refs stay alive but the
+  // tracking brackets must not keep framing an offstage object.
+  useEffect(() => {
+    if (!visible) deck.tracking.parts = []
+  }, [visible, deck, flat])
 
   // Unique scatter profile per (copy, part) -> fully independent motion.
   const scatter = useMemo(() => buildScatter(copies.length, flat), [copies, flat])
@@ -286,6 +297,10 @@ export function MachineObject() {
     [],
   )
   useEffect(() => () => wireMat.dispose(), [wireMat])
+  // Wire tint follows the palette accent (slightly lightened so edges read).
+  useEffect(() => {
+    wireMat.color.set(palette.accent).lerp(_white, 0.55)
+  }, [wireMat, palette])
   const rootRef = useRef<THREE.Group>(null!)
   // Per-mesh scatter envelopes. Recreated (zeroed) when the part set changes.
   const env = useMemo(() => new Float32Array(copies.length * flat.length), [copies, flat])
@@ -304,7 +319,6 @@ export function MachineObject() {
     for (let i = 0; i < flat.length; i++) a[i] = flat[i].part.children.length > 0 ? 1 : 0
     return a
   }, [flat])
-  // Copy-0 pose snapshot so tracked parts can be stamped only when THEY moved.
   const prevPose = useMemo(() => new Uint8Array(flat.length), [flat])
   const convClock = useRef(createConvulsionClock())
   useEffect(() => {
@@ -500,6 +514,7 @@ export function MachineObject() {
     }
   })
 
+  if (!visible) return null
   let idx = 0
   return (
     <group ref={rootRef}>
@@ -527,7 +542,7 @@ export function MachineObject() {
                   ref={(m) => {
                     matRefs.current[i] = m
                   }}
-                  {...materialProps(fp.part.type, config.pattern)}
+                  {...materialProps(fp.part.type, config.pattern, palette)}
                   {...(wireSet.has(fi) ? WIRE_HOST_PROPS : {})}
                   // Machine parts: engraved panel-line albedo, varied per part
                   // (panelTextures is empty for organism -> map stays undefined).

@@ -6,8 +6,9 @@ import { useMidiStore } from '../midi/midi'
 import { handleKey, handleKeyUp } from '../control/keyboard'
 import { recorder, type RecFormat } from '../recorder'
 import { SceneLibrary } from './SceneLibrary'
+import { WorldEditor } from './WorldEditor'
 
-const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud']
+const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud', 'background']
 
 const TOGGLE_KEYS: Readonly<Record<string, boolean>> = {
   h: true, f: true, ' ': true, g: true, b: true, e: true, p: true, t: true,
@@ -171,6 +172,7 @@ export function Panel() {
       {error && <div className="error">{error}</div>}
       {learning && <div className="learn-hint">Move a MIDI control to assign…</div>}
       <SceneLibrary />
+      <WorldEditor />
       <div className="tabs">
         {GROUPS.map((g) => (
           <button key={g} className={tab === g ? 'active' : ''} onClick={() => setTab(g)}>

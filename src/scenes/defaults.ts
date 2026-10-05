@@ -1,5 +1,13 @@
 import { SCENE_PARAMS } from '../control/params'
-import type { ProjectDocument, SceneDocument, WorkspaceDocument } from './types'
+import { DEFAULT_PALETTE } from '../visuals/types'
+import type { BackgroundConfig, LightingConfig, ProjectDocument, SceneDocument, WorkspaceDocument } from './types'
+
+export const DEFAULT_BACKGROUND: BackgroundConfig = { colors: ['#000000', '#101418'] }
+
+export const DEFAULT_LIGHTING: LightingConfig = {
+  keyColor: '#ffffff', keyIntensity: 3.5, fillColor: '#ffffff',
+  fillIntensity: 1, ambient: 0.4, envIntensity: 0.45,
+}
 
 export function createScene(name = 'Current Machine', values?: Record<string, number>): SceneDocument {
   return {
@@ -13,6 +21,10 @@ export function createScene(name = 'Current Machine', values?: Record<string, nu
       param.id,
       values?.[param.id] ?? param.default,
     ])),
+    layers: [],
+    background: { colors: [...DEFAULT_BACKGROUND.colors] as [string, string] },
+    palette: { ...DEFAULT_PALETTE },
+    lighting: { ...DEFAULT_LIGHTING },
   }
 }
 

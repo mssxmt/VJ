@@ -1,11 +1,14 @@
 import { SCENE_PARAMS } from '../control/params'
-import type { ProjectDocument, RecoveryDraft, SceneDocument, WorkspaceDocument } from './types'
+import { DEFAULT_PALETTE, type MaterialPreset, type Palette } from '../visuals/types'
+import { normalizeLayerParams, type SecondaryLayerKind } from '../visuals/registry'
+import type { BackgroundConfig, LightingConfig, ProjectDocument, RecoveryDraft, SceneDocument, SecondaryLayer, WorkspaceDocument } from './types'
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024
 
 const SCENE_KEYS: Record<string, true> = {
   id: true, revision: true, name: true, tags: true, favorite: true,
-  generatorVersion: true, values: true,
+  generatorVersion: true, values: true, layers: true, background: true,
+  palette: true, lighting: true,
 }
 const PROJECT_KEYS: Record<string, true> = {
   format: true, schemaVersion: true, id: true, name: true, scenes: true,
@@ -17,6 +20,107 @@ const WORKSPACE_KEYS: Record<string, true> = {
 const RECOVERY_KEYS: Record<string, true> = { projectId: true, scene: true }
 const PARAM_KEYS: Record<string, true> = Object.fromEntries(SCENE_PARAMS.map((param) => [param.id, true]))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+const LAYER_KINDS: Record<string, true> = { primitives: true, swarm: true, ribbons: true }
+const MATERIAL_PRESETS: Record<string, true> = { chrome: true, matte: true, emissive: true, wire: true }
+const DEFAULT_LOOK = {
+  layers: [] as SecondaryLayer[],
+  background: { colors: ['#000000', '#101418'] } as BackgroundConfig,
+  palette: DEFAULT_PALETTE,
+  lighting: {
+    keyColor: '#ffffff', keyIntensity: 3.5, fillColor: '#ffffff',
+    fillIntensity: 1, ambient: 0.4, envIntensity: 0.45,
+  } as LightingConfig,
+}
+
+function hexColor(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !HEX_COLOR.test(value)) throw new Error(`${label} must be a #rrggbb hex color`)
+  return value.toLowerCase()
+}
+
+function vec3(value: unknown, min: number, max: number, label: string): [number, number, number] {
+  if (!Array.isArray(value) || value.length !== 3) throw new Error(`${label} must be an array of 3 numbers`)
+  return value.map((c) => {
+    if (typeof c !== 'number' || !Number.isFinite(c) || c < min || c > max) {
+      throw new Error(`${label} entries must be finite numbers between ${min} and ${max}`)
+    }
+    return c
+  }) as [number, number, number]
+}
+
+function num0to20(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 20) {
+    throw new Error(`${label} must be a finite number 0..20`)
+  }
+  return value
+}
+
+function parseSecondaryLayer(value: unknown, index: number): SecondaryLayer {
+  const input = object(value, {
+    id: true, enabled: true, kind: true, seed: true, params: true,
+    position: true, rotation: true, scale: true, material: true,
+  }, `Scene layers[${index}]`)
+  if (typeof input.kind !== 'string' || !LAYER_KINDS[input.kind]) {
+    throw new Error(`Scene layers[${index}].kind must be primitives, swarm or ribbons`)
+  }
+  const kind = input.kind as SecondaryLayerKind
+  if (typeof input.enabled !== 'boolean') throw new Error(`Scene layers[${index}].enabled must be a boolean`)
+  if (typeof input.seed !== 'number' || !Number.isSafeInteger(input.seed) || input.seed < 0 || input.seed > 9999) {
+    throw new Error(`Scene layers[${index}].seed must be an integer 0..9999`)
+  }
+  if (typeof input.material !== 'string' || !MATERIAL_PRESETS[input.material]) {
+    throw new Error(`Scene layers[${index}].material must be chrome, matte, emissive or wire`)
+  }
+  if (input.params === null || typeof input.params !== 'object' || Array.isArray(input.params)) {
+    throw new Error(`Scene layers[${index}].params must be an object`)
+  }
+  for (const key of Reflect.ownKeys(input.params)) {
+    if (typeof key !== 'string') throw new Error(`Scene layers[${index}].params must have string keys`)
+  }
+  return {
+    id: id(input.id, `Scene layers[${index}].id`),
+    enabled: input.enabled,
+    kind,
+    seed: input.seed,
+    params: normalizeLayerParams(kind, input.params as Record<string, number>),
+    position: vec3(input.position, -50, 50, `Scene layers[${index}].position`),
+    rotation: vec3(input.rotation, -Math.PI * 4, Math.PI * 4, `Scene layers[${index}].rotation`),
+    scale: vec3(input.scale, 0.01, 20, `Scene layers[${index}].scale`),
+    material: input.material as MaterialPreset,
+  }
+}
+
+function parsePalette(value: unknown): Palette {
+  const input = object(value, { main: true, accent: true, emission: true }, 'Scene palette')
+  return {
+    main: hexColor(input.main, 'Palette main'),
+    accent: hexColor(input.accent, 'Palette accent'),
+    emission: hexColor(input.emission, 'Palette emission'),
+  }
+}
+
+function parseLighting(value: unknown): LightingConfig {
+  const input = object(value, {
+    keyColor: true, keyIntensity: true, fillColor: true,
+    fillIntensity: true, ambient: true, envIntensity: true,
+  }, 'Scene lighting')
+  return {
+    keyColor: hexColor(input.keyColor, 'Key light color'),
+    keyIntensity: num0to20(input.keyIntensity, 'Key intensity'),
+    fillColor: hexColor(input.fillColor, 'Fill light color'),
+    fillIntensity: num0to20(input.fillIntensity, 'Fill intensity'),
+    ambient: num0to20(input.ambient, 'Ambient'),
+    envIntensity: num0to20(input.envIntensity, 'Environment intensity'),
+  }
+}
+
+function parseBackground(value: unknown): BackgroundConfig {
+  const input = object(value, { colors: true }, 'Scene background')
+  const colors = array(input.colors, 2, 2, 'Scene background colors')
+  return {
+    colors: [hexColor(colors[0], 'Background color 1'), hexColor(colors[1], 'Background color 2')],
+  }
+}
 
 function object(value: unknown, keys: Record<string, true>, label: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)
@@ -98,7 +202,11 @@ export function validateSceneValues(value: unknown): Record<string, number> {
 }
 
 function scene(value: unknown, allowBlankName: boolean): SceneDocument {
-  const input = object(value, SCENE_KEYS, 'Scene')
+  // Pre-fill look fields so older saved scenes (before layers/palette existed)
+  // upgrade transparently; the object() guard still rejects unknown keys in
+  // whatever the caller supplied.
+  const upgraded = { ...DEFAULT_LOOK, ...(value as object) }
+  const input = object(upgraded, SCENE_KEYS, 'Scene')
   if (input.generatorVersion !== 1) throw new Error('Unsupported scene generator version')
   if (typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision) || input.revision < 1) {
     throw new Error('Scene revision must be a positive safe integer')
@@ -115,7 +223,14 @@ function scene(value: unknown, allowBlankName: boolean): SceneDocument {
     tags,
     favorite: input.favorite,
     generatorVersion: 1,
-    values: validateSceneValues(input.values),
+    values: validateSceneValues({
+      ...Object.fromEntries(SCENE_PARAMS.map((param) => [param.id, param.default])),
+      ...(input.values as Record<string, unknown>),
+    }),
+    layers: array(input.layers, 0, 2, 'Scene layers').map(parseSecondaryLayer),
+    background: parseBackground(input.background),
+    palette: parsePalette(input.palette),
+    lighting: parseLighting(input.lighting),
   }
 }
 

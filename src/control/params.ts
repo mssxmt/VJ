@@ -1,4 +1,4 @@
-export type ParamGroup = 'machine' | 'effects' | 'camera' | 'audio' | 'auto' | 'punch' | 'hud'
+export type ParamGroup = 'machine' | 'effects' | 'camera' | 'audio' | 'auto' | 'punch' | 'hud' | 'background'
 
 export interface ParamDef {
   id: string
@@ -24,6 +24,7 @@ export const MAX_TRACKED = 8
 
 const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'modulatable' | 'randomizable'>[] = [
   // machine
+  { id: 'machine.visible', label: 'Object On', group: 'machine', min: 0, max: 1, default: 1, toggle: true },
   { id: 'machine.pattern', label: 'Pattern', group: 'machine', min: 0, max: 1, default: 0, step: 1, toggle: true },
   { id: 'machine.seed', label: 'Seed', group: 'machine', min: 0, max: 9999, default: 1, step: 1 },
   { id: 'machine.complexity', label: 'Complexity', group: 'machine', min: 0, max: 1, default: 0.6 },
@@ -73,6 +74,12 @@ const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'mo
   { id: 'hud.opacity', label: 'HUD Opacity', group: 'hud', min: 0, max: 1, default: 0.8 },
   { id: 'hud.targets', label: 'HUD Targets', group: 'hud', min: 0, max: MAX_TRACKED, default: 5, step: 1 },
   { id: 'hud.recBurnIn', label: 'REC Burn-in', group: 'hud', min: 0, max: 1, default: 1, toggle: true },
+  // background (procedural kinds; numeric so MIDI/keys can live-switch)
+  { id: 'background.kind', label: 'BG Kind', group: 'background', min: 0, max: 5, default: 0, step: 1 },
+  { id: 'background.density', label: 'BG Density', group: 'background', min: 0, max: 1, default: 0.5 },
+  { id: 'background.speed', label: 'BG Speed', group: 'background', min: 0, max: 2, default: 0.4 },
+  { id: 'background.depth', label: 'BG Depth', group: 'background', min: 0, max: 1, default: 0.5 },
+  { id: 'background.scale', label: 'BG Scale', group: 'background', min: 0.1, max: 4, default: 1 },
   // auto
   { id: 'auto.master', label: 'AUTO', group: 'auto', min: 0, max: 1, default: 0, toggle: true },
   { id: 'auto.machine', label: 'Auto Machine', group: 'auto', min: 0, max: 1, default: 1, toggle: true },

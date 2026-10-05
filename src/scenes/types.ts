@@ -1,6 +1,41 @@
+import type { MaterialPreset, Palette } from '../visuals/types'
+import type { SecondaryLayerKind } from '../visuals/registry'
+
+export type { SecondaryLayerKind }
+
 export type SceneValues = Record<string, number>
 
-/** Version 1 stores the controls the single-scene renderer can actually reproduce. */
+export interface SecondaryLayer {
+  id: string
+  enabled: boolean
+  kind: SecondaryLayerKind
+  seed: number
+  params: Record<string, number>
+  position: [number, number, number]
+  /** Radians. */
+  rotation: [number, number, number]
+  scale: [number, number, number]
+  material: MaterialPreset
+}
+
+export interface BackgroundConfig {
+  /** [primary, secondary] hex colors. Kind + numeric params live in the
+   *  param registry (background.*) so they stay MIDI-mappable. */
+  colors: [string, string]
+}
+
+export interface LightingConfig {
+  keyColor: string
+  keyIntensity: number
+  fillColor: string
+  fillIntensity: number
+  ambient: number
+  envIntensity: number
+}
+
+/** Version 1 stores the controls the renderer can actually reproduce. Look
+ *  fields (layers/palette/lighting/background) are always present after
+ *  parsing — older saved scenes are default-filled on load. */
 export interface SceneDocument {
   id: string
   revision: number
@@ -9,6 +44,10 @@ export interface SceneDocument {
   favorite: boolean
   generatorVersion: 1
   values: SceneValues
+  layers: SecondaryLayer[]
+  background: BackgroundConfig
+  palette: Palette
+  lighting: LightingConfig
 }
 
 export interface ProjectDocument {

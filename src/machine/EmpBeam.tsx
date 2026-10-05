@@ -86,7 +86,7 @@ export function EmpBeam() {
   )
 
   useFrame((state, delta) => {
-    const want = deck.read('effects.empBeam') > 0.5
+    const want = deck.read('effects.empBeam') > 0.5 && deck.read('machine.visible') > 0.5
     const t = state.clock.elapsedTime
     const high = audioFrame.bands[HIGH_BAND]
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applySceneValues, captureSceneValues, resetParams, useParamStore } from '../control/store'
+import { useLookStore } from './look'
 import { createSceneStore, currentProject } from './store'
 import type { SceneRepository, WorkspaceDocument } from './types'
 
@@ -36,6 +37,37 @@ async function setup() {
 }
 
 describe('scene editing and persistence', () => {
+  it('edits look fields on the Draft only and applies them on Preview/Cut', async () => {
+    const { store } = await setup()
+    const originalLook = { ...useLookStore.getState() }
+    store.getState().setDraftLook({ palette: { main: '#ff8800', accent: '#221100', emission: '#ffd0a0' } })
+    store.getState().addDraftLayer('swarm')
+    store.getState().setDraftLayerParam(store.getState().draft!.layers[0].id, 'count', 900)
+    // Draft edits never reach the live renderer.
+    expect(useLookStore.getState().palette.main).toBe(originalLook.palette.main)
+    expect(useLookStore.getState().layers).toHaveLength(0)
+
+    store.getState().previewDraft()
+    expect(useLookStore.getState().palette.main).toBe('#ff8800')
+    expect(useLookStore.getState().layers[0].params.count).toBe(900)
+
+    await store.getState().save()
+    store.getState().setDraftLook({ palette: { main: '#0088ff', accent: '#001122', emission: '#a0d0ff' } })
+    store.getState().removeDraftLayer(store.getState().draft!.layers[0].id)
+    await store.getState().save()
+    // Cut applies the saved revision, not the newest draft.
+    const savedId = currentProject(store.getState().workspace!).scenes[0].id
+    store.getState().cutScene(savedId)
+    expect(useLookStore.getState().palette.main).toBe('#0088ff')
+    expect(useLookStore.getState().layers).toHaveLength(0)
+
+    // Kind switches reset params to the new kind's defaults.
+    store.getState().addDraftLayer('primitives')
+    const layerId = store.getState().draft!.layers[0].id
+    store.getState().updateDraftLayer(layerId, { kind: 'ribbons' })
+    expect(store.getState().draft!.layers[0].kind).toBe('ribbons')
+    expect(store.getState().draft!.layers[0].params).hasOwnProperty('strands')
+  })
   it('keeps draft, saved scene and live output separate until explicit Save and Cut', async () => {
     const { store } = await setup()
     const original = captureSceneValues()

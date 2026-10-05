@@ -128,3 +128,43 @@ describe('scene document boundaries', () => {
     expect(() => parseProject({ ...project, createdAt: '2026-10-04T01:00:00.000Z', updatedAt: '2026-10-04T00:00:00.000Z' })).toThrow()
   })
 })
+
+describe('numeric-param forward compatibility', () => {
+  it('loads a workspace saved before a param existed with that param defaulted', () => {
+    const modern = parseWorkspace(createWorkspaceForTest())
+    // Simulate an old save: strip a param that a later app version added.
+    const legacy = JSON.parse(JSON.stringify(modern)) as Record<string, unknown>
+    for (const project of (legacy.projects as { scenes: { values: Record<string, unknown> }[] }[])) {
+      for (const scene of project.scenes) delete scene.values['machine.visible']
+    }
+    const reloaded = parseWorkspace(legacy)
+    const scene = reloaded.projects[0].scenes[0]
+    expect(scene.values['machine.visible']).toBe(1)
+    // A present-but-invalid value still rejects (no silent healing).
+    const broken = JSON.parse(JSON.stringify(legacy)) as typeof legacy
+    const badScene = (broken.projects as { scenes: { values: Record<string, unknown> }[] }[])[0].scenes[0]
+    badScene.values['machine.visible'] = 7
+    expect(() => parseWorkspace(broken)).toThrow(/machine\.visible|0 and 1|between/i)
+  })
+})
+
+function createWorkspaceForTest() {
+  const legacyScene = createScene('Old')
+  const projectId = crypto.randomUUID()
+  return {
+    version: 1 as const,
+    projects: [{
+      format: 'vj-project' as const,
+      schemaVersion: 1 as const,
+      id: projectId,
+      name: 'Legacy',
+      scenes: [legacyScene],
+      activeSceneId: legacyScene.id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }],
+    activeProjectId: projectId,
+    selectedSceneId: legacyScene.id,
+    recovery: null,
+  }
+}

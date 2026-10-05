@@ -1,0 +1,48 @@
+// Live look state: the scene-document fields that drive rendering but are not
+// numeric params (palette, lighting, background colors, secondary layers).
+// Cut/Preview/initialize publish a scene's look here; the WorldEditor edits
+// the DRAFT document (same discipline as scene values — save writes Draft,
+// never Live) and Preview applies it.
+import { create } from 'zustand'
+import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING } from './defaults'
+import { DEFAULT_PALETTE } from '../visuals/types'
+import type { LightingConfig, SceneDocument, SecondaryLayer } from './types'
+import type { Palette } from '../visuals/types'
+
+interface LookState {
+  palette: Palette
+  lighting: LightingConfig
+  bgColors: [string, string]
+  layers: SecondaryLayer[]
+}
+
+export const useLookStore = create<LookState>(() => ({
+  palette: { ...DEFAULT_PALETTE },
+  lighting: { ...DEFAULT_LIGHTING },
+  bgColors: [...DEFAULT_BACKGROUND.colors] as [string, string],
+  layers: [],
+}))
+
+/** Publish one scene's look to the live renderer (Cut / Preview / boot). */
+export function applySceneLook(scene: SceneDocument): void {
+  useLookStore.setState({
+    palette: { ...scene.palette },
+    lighting: { ...scene.lighting },
+    bgColors: { ...scene.background }.colors as [string, string],
+    layers: scene.layers.map((layer) => ({ ...layer, params: { ...layer.params } })),
+  })
+}
+
+/** The look a scene WOULD produce — used by dirty comparison. */
+export function lookOf(scene: SceneDocument): Pick<LookState, 'palette' | 'lighting' | 'bgColors'> & { layers: SecondaryLayer[] } {
+  return {
+    palette: scene.palette,
+    lighting: scene.lighting,
+    bgColors: scene.background.colors,
+    layers: scene.layers,
+  }
+}
+
+export function sameLook(a: SceneDocument, b: SceneDocument): boolean {
+  return JSON.stringify(lookOf(a)) === JSON.stringify(lookOf(b))
+}

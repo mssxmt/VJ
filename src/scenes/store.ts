@@ -1,11 +1,12 @@
 import { create } from 'zustand'
 import { getParam, normalizeParamValue } from '../control/params'
 import { applySceneValues, captureSceneValues } from '../control/store'
+import { applySceneLook, sameLook } from './look'
 import { createScene as newScene, createWorkspace } from './defaults'
+import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
 import { MAX_IMPORT_BYTES, parseProject, parseScene, parseWorkspace } from './schema'
 import { sceneRepository } from './repository'
-import type { ProjectDocument, RecoveryDraft, SceneDocument, SceneRepository, WorkspaceDocument } from './types'
-
+import type { ProjectDocument, RecoveryDraft, SceneDocument, SceneRepository, SecondaryLayer, SecondaryLayerKind, WorkspaceDocument } from './types'
 interface SceneState {
   status: 'loading' | 'ready' | 'error'
   workspace: WorkspaceDocument | null
@@ -23,6 +24,11 @@ interface SceneState {
   selectScene: (id: string, discard?: boolean) => void
   selectProject: (id: string, discard?: boolean) => void
   updateDraft: (patch: Partial<Pick<SceneDocument, 'name' | 'tags' | 'favorite'>>) => void
+  setDraftLook: (patch: Partial<Pick<SceneDocument, 'palette' | 'lighting' | 'background' | 'layers'>>) => void
+  addDraftLayer: (kind: SecondaryLayerKind) => void
+  removeDraftLayer: (layerId: string) => void
+  updateDraftLayer: (layerId: string, patch: Partial<Omit<SecondaryLayer, 'id' | 'params'>>) => void
+  setDraftLayerParam: (layerId: string, paramId: string, value: number) => void
   setDraftParam: (id: string, value: number) => void
   beginEdit: () => void
   endEdit: () => void
@@ -71,6 +77,7 @@ function sameScene(a: SceneDocument, b: SceneDocument): boolean {
   return a.name === b.name && a.favorite === b.favorite
     && JSON.stringify(a.tags) === JSON.stringify(b.tags)
     && Object.keys(a.values).every((id) => a.values[id] === b.values[id])
+    && sameLook(a, b)
 }
 
 function replaceProject(workspace: WorkspaceDocument, project: ProjectDocument): WorkspaceDocument {
@@ -188,6 +195,7 @@ export function createSceneStore(
             const project = currentProject(workspace)
             const draft = sceneIn(project, workspace.selectedSceneId)
             live.apply(sceneIn(project, project.activeSceneId).values)
+            applySceneLook(sceneIn(project, project.activeSceneId))
             set({ status: 'ready', workspace, draft, pendingRecovery: workspace.recovery, dirty: false })
           } catch (error) {
             set({ status: 'error', error: message(error) })
@@ -214,6 +222,7 @@ export function createSceneStore(
         if (!project) throw new Error('Project not found')
         const draft = sceneIn(project, project.activeSceneId)
         live.apply(draft.values)
+        applySceneLook(draft)
         clearGrouping()
         set({
           workspace: { ...state.workspace, activeProjectId: id, selectedSceneId: draft.id, recovery: null },
@@ -227,6 +236,64 @@ export function createSceneStore(
         const tags = patch.tags?.map((tag) => tag.trim()).filter(Boolean)
         if (tags && (tags.length > 32 || tags.some((tag) => tag.length > 40))) throw new Error('Use at most 32 tags, each at most 40 characters')
         edit({ ...state.draft, ...patch, ...(tags ? { tags: [...new Set(tags)] } : {}) })
+      }),
+      setDraftLook: (patch) => withErrors(() => {
+        const state = ready()
+        const next: SceneDocument = {
+          ...state.draft,
+          ...(patch.palette ? { palette: { ...patch.palette } } : {}),
+          ...(patch.lighting ? { lighting: { ...patch.lighting } } : {}),
+          ...(patch.background ? { background: { colors: [...patch.background.colors] as [string, string] } } : {}),
+          ...(patch.layers ? { layers: patch.layers.map((layer) => ({ ...layer, params: { ...layer.params } })) } : {}),
+        }
+        // Validate early so an invalid look never enters undo history.
+        parseScene({ ...next, name: next.name.trim() || 'x' })
+        edit(next)
+      }),
+      addDraftLayer: (kind) => withErrors(() => {
+        const state = ready()
+        if (state.draft.layers.length >= 2) throw new Error('A scene holds at most 2 secondary layers')
+        const layer: SecondaryLayer = {
+          id: crypto.randomUUID(),
+          enabled: true,
+          kind,
+          seed: Math.floor(Math.random() * 9999),
+          params: defaultLayerParams(kind),
+          position: [0, 0, 0],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+          material: 'chrome',
+        }
+        edit({ ...state.draft, layers: [...state.draft.layers, layer] })
+      }),
+      removeDraftLayer: (layerId) => withErrors(() => {
+        const state = ready()
+        edit({ ...state.draft, layers: state.draft.layers.filter((layer) => layer.id !== layerId) })
+      }),
+      updateDraftLayer: (layerId, patch) => withErrors(() => {
+        const state = ready()
+        edit({
+          ...state.draft,
+          layers: state.draft.layers.map((layer) => {
+            if (layer.id !== layerId) return layer
+            const kind = patch.kind ?? layer.kind
+            const next: SecondaryLayer = {
+              ...layer, ...patch, kind,
+              params: patch.kind && patch.kind !== layer.kind ? defaultLayerParams(kind) : layer.params,
+            }
+            return next
+          }),
+        })
+      }),
+      setDraftLayerParam: (layerId, paramId, value) => withErrors(() => {
+        const state = ready()
+        edit({
+          ...state.draft,
+          layers: state.draft.layers.map((layer) => {
+            if (layer.id !== layerId) return layer
+            return { ...layer, params: normalizeLayerParams(layer.kind, { ...layer.params, [paramId]: value }) }
+          }),
+        })
       }),
       setDraftParam: (id, value) => withErrors(() => {
         const state = ready()
@@ -324,12 +391,14 @@ export function createSceneStore(
         const project = currentProject(state.workspace)
         const scene = sceneIn(project, id)
         live.apply(scene.values)
+        applySceneLook(scene)
         set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: id }), previewing: false })
         scheduleRecovery()
       }),
       previewDraft: () => withErrors(() => {
         const state = idle()
         live.apply(state.draft.values)
+        applySceneLook(state.draft)
         const project = currentProject(state.workspace)
         set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: state.draft.id }), previewing: true })
         scheduleRecovery()
@@ -348,7 +417,7 @@ export function createSceneStore(
         const project = state.workspace.projects.find((item) => item.id === recovery.projectId)
         if (!project) throw new Error('Recovery project not found')
         const saved = sceneIn(project, recovery.scene.id)
-        if (state.workspace.activeProjectId !== project.id) live.apply(sceneIn(project, project.activeSceneId).values)
+        if (state.workspace.activeProjectId !== project.id) { live.apply(sceneIn(project, project.activeSceneId).values); applySceneLook(sceneIn(project, project.activeSceneId)) }
         set({
           workspace: { ...state.workspace, activeProjectId: project.id, selectedSceneId: recovery.scene.id },
           draft: recovery.scene, dirty: !sameScene(recovery.scene, saved), pendingRecovery: null,
@@ -377,6 +446,7 @@ export function createSceneStore(
           await persistChange(next, () => {
             const draft = sceneIn(project, project.activeSceneId)
             live.apply(draft.values)
+            applySceneLook(draft)
             clearGrouping()
             set({ workspace: next, draft, dirty: false, past: [], future: [], deletedScene: null, previewing: false })
           })

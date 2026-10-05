@@ -11,10 +11,16 @@ import { CameraRig } from './camera/CameraRig'
 import { HudLayer } from './hud/HudLayer'
 import { AutoPilot } from './control/auto'
 import { effectiveValue } from './control/store'
-import { DeckContext, createDeckRuntime } from './render/DeckContext'
+import { DeckContext, createDeckRuntime, useDeck } from './render/DeckContext'
 import { Panel } from './ui/Panel'
 import { audioEngine } from './audio/engine'
 import { useSceneStore } from './scenes/store'
+import { useLookStore } from './scenes/look'
+import { BACKGROUND_KINDS } from './backgrounds/types'
+import { Background } from './backgrounds/Background'
+import { Primitives } from './visuals/Primitives'
+import { Swarm } from './visuals/Swarm'
+import { Ribbons } from './visuals/Ribbons'
 
 function AudioUpdater() {
   // Run audio analysis once per frame before consumers read audioFrame
@@ -36,8 +42,12 @@ function StudioEnv() {
     room.dispose()
     const prevIntensity = scene.environmentIntensity
     scene.environment = rt.texture
-    scene.environmentIntensity = 0.45
+    scene.environmentIntensity = useLookStore.getState().lighting.envIntensity
+    const unsubscribe = useLookStore.subscribe((look) => {
+      scene.environmentIntensity = look.lighting.envIntensity
+    })
     return () => {
+      unsubscribe()
       scene.environment = null
       scene.environmentIntensity = prevIntensity
       rt.dispose()
@@ -45,6 +55,52 @@ function StudioEnv() {
     }
   }, [gl, scene])
   return null
+}
+
+function SceneBackground() {
+  const deck = useDeck()
+  const bgColors = useLookStore((s) => s.bgColors)
+  const kind = BACKGROUND_KINDS[Math.min(5, Math.max(0, Math.round(deck.read('background.kind'))))]
+  const params = {
+    density: deck.read('background.density'),
+    speed: deck.read('background.speed'),
+    depth: deck.read('background.depth'),
+    scale: deck.read('background.scale'),
+  }
+  return <Background kind={kind} params={params} colors={bgColors} />
+}
+
+function SceneLights() {
+  const lighting = useLookStore((s) => s.lighting)
+  return (
+    <>
+      {/* Levels compensate for AGX tone mapping in the effect chain, which
+          compresses roughly a stop harder than the previous untonemapped output. */}
+      <ambientLight intensity={lighting.ambient} />
+      <directionalLight position={[5, 10, 5]} intensity={lighting.keyIntensity} color={lighting.keyColor} />
+      <pointLight position={[-5, -5, -5]} intensity={lighting.fillIntensity} color={lighting.fillColor} />
+    </>
+  )
+}
+
+const LAYER_COMPONENTS = { primitives: Primitives, swarm: Swarm, ribbons: Ribbons } as const
+
+function SecondaryLayers() {
+  const layers = useLookStore((s) => s.layers)
+  const palette = useLookStore((s) => s.palette)
+  return (
+    <>
+      {layers.map((layer) => {
+        if (!layer.enabled) return null
+        const Family = LAYER_COMPONENTS[layer.kind]
+        return (
+          <group key={layer.id} position={layer.position} rotation={layer.rotation} scale={layer.scale}>
+            <Family seed={layer.seed} params={layer.params} palette={palette} material={layer.material} reactivity={1} />
+          </group>
+        )
+      })}
+    </>
+  )
 }
 
 export default function App() {
@@ -75,15 +131,12 @@ export default function App() {
     <>
       <Canvas camera={{ position: [0, 2, 8], fov: 50 }} gl={{ antialias: true }}>
         <DeckContext.Provider value={deck}>
-          <color attach="background" args={['#000000']} />
-          {/* Levels compensate for AGX tone mapping in the effect chain, which
-              compresses roughly a stop harder than the previous untonemapped output. */}
-          <ambientLight intensity={0.4} />
-          <directionalLight position={[5, 10, 5]} intensity={3.5} />
-          <pointLight position={[-5, -5, -5]} intensity={1} />
+          <SceneBackground />
+          <SceneLights />
           <AudioUpdater />
           <StudioEnv />
           <MachineObject />
+          <SecondaryLayers />
           <KickBurst />
           <EmpBeam />
           <Punch />
