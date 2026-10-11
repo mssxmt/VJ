@@ -8,6 +8,9 @@ export interface AudioFrame {
   /** Per-band levels (length BAND_COUNT), smoothed fast-attack/slow-release. */
   bands: number[]
   onset: boolean
+  /** Monotonic id of the latest onset event; each consumer tracks the last id
+   *  it handled so one event can never be consumed twice. */
+  onsetId: number
   /** Envelope that spikes to 1 on onset then decays; drives punch animations. */
   onsetEnv: number
   time: number
@@ -17,6 +20,7 @@ export const audioFrame: AudioFrame = {
   rms: 0,
   bands: new Array<number>(BAND_COUNT).fill(0),
   onset: false,
+  onsetId: 0,
   onsetEnv: 0,
   time: 0,
 }

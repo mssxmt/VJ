@@ -44,3 +44,16 @@ describe('SpectralFlux', () => {
     expect(flux.update(loud, 1.5).onset).toBe(false)
   })
 })
+
+describe('SpectralFlux.reset', () => {
+  it('clears history so a source switch cannot phantom-fire', () => {
+    const flux = new SpectralFlux(16)
+    const loud = new Float32Array(16).fill(0.9)
+    const quiet = new Float32Array(16).fill(0.05)
+    for (let i = 0; i < 12; i++) flux.update(quiet, 1.5)
+    flux.reset()
+    // First frame after reset: not enough history → no onset, even though the
+    // spectrum jumped.
+    expect(flux.update(loud, 1.5).onset).toBe(false)
+  })
+})

@@ -5,6 +5,7 @@ import { audioEngine } from '../audio/engine'
 import { useMidiStore } from '../midi/midi'
 import { handleKey, handleKeyUp } from '../control/keyboard'
 import { recorder, type RecFormat } from '../recorder'
+import { transport } from '../control/transport'
 import { SceneLibrary } from './SceneLibrary'
 import { WorldEditor } from './WorldEditor'
 import { VariationTray } from './VariationTray'
@@ -24,6 +25,7 @@ function isEditingText(target: EventTarget | null): boolean {
 /** Control overlay: audio source, recording, group tabs, param sliders, keys. */
 export function Panel() {
   const [visible, setVisible] = useState(true)
+  const [tick, setTick] = useState(0)
   const [tab, setTab] = useState<ParamGroup>('machine')
   const [source, setSource] = useState('none')
   const [error, setError] = useState<string | null>(null)
@@ -34,6 +36,12 @@ export function Panel() {
   const [format, setFormat] = useState<RecFormat>('webm')
   const midiSupported = useMidiStore((s) => s.supported)
   const learning = useMidiStore((s) => s.learning)
+
+  // Transport readout refresh (low rate — display only, not per-frame).
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((n) => n + 1), 200)
+    return () => window.clearInterval(id)
+  }, [])
 
   // Enumerate inputs on mount. Labels stay empty until the first startMic
   // grants permission, so show a positional placeholder until then.
@@ -152,6 +160,20 @@ export function Panel() {
           />
         </label>
         <span className="source">{source}</span>
+      </div>
+      <div className="rec-row" data-tick={tick}>
+        <button
+          className="tap-btn"
+          title="Tap tempo (median of recent taps)"
+          onClick={() => { transport.tap(); setTick((n) => n + 1) }}
+        >Tap</button>
+        <span className="transport-readout" title="Transport: BPM · source · status">
+          {Math.round(transport.status().bpm)} BPM · {transport.status().source}{transport.status().source === 'midi' ? ` · ${transport.status().syncStatus}` : ''}
+        </span>
+        <button
+          title={transport.status().running ? 'Stop (holds beat position)' : 'Start from beat 0'}
+          onClick={() => { if (transport.status().running) transport.stop(); else transport.start(); setTick((n) => n + 1) }}
+        >{transport.status().running ? '■' : '▶'}</button>
       </div>
       <div className="rec-row">
         <button className={recording ? 'rec-btn rec-on' : 'rec-btn'} onClick={toggleRec}>

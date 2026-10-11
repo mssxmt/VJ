@@ -6,6 +6,23 @@ export interface MidiMsg {
   value01: number
 }
 
+export type MidiRealtime = 'clock' | 'start' | 'continue' | 'stop'
+
+/** Parse 1-byte realtime messages and 3-byte Song Position Pointer.
+ *  Realtime must be handled BEFORE the >=3-byte control path — they are a
+ *  single status byte. Returns null for everything else (non-transport). */
+export function parseRealtime(data: Uint8Array): MidiRealtime | { spp: number } | null {
+  if (data.length === 1) {
+    if (data[0] === 0xf8) return 'clock'
+    if (data[0] === 0xfa) return 'start'
+    if (data[0] === 0xfb) return 'continue'
+    if (data[0] === 0xfc) return 'stop'
+    return null
+  }
+  if (data.length === 3 && data[0] === 0xf2) return { spp: (data[2] << 7) | data[1] }
+  return null
+}
+
 /** Parse a raw MIDI message into a normalized control event, or null if irrelevant. */
 export function parseMidiMessage(data: Uint8Array): MidiMsg | null {
   if (data.length < 3) return null

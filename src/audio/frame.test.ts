@@ -16,3 +16,24 @@ describe('audioFrame', () => {
   })
 
 })
+
+describe('no-input decay', () => {
+  it('decays envelopes with elapsed time instead of freezing stale values', async () => {
+    const { audioEngine } = await import('./engine')
+    audioFrame.onset = true
+    audioFrame.onsetEnv = 1
+    audioFrame.rms = 0.8
+    audioEngine.update(0)
+    // Step like the renderer (per-frame); dt is clamped to 0.1s per call so a
+    // single big jump must not teleport the envelope to zero either.
+    for (let t = 1 / 60; t <= 0.5; t += 1 / 60) audioEngine.update(t)
+    expect(audioFrame.onset).toBe(false)
+    expect(audioFrame.onsetEnv).toBeLessThan(0.06)
+    expect(audioFrame.rms).toBeLessThan(0.05)
+    // one long-gap call alone decays only one clamped dt's worth
+    audioFrame.onsetEnv = 1
+    audioEngine.update(10)
+    expect(audioFrame.onsetEnv).toBeGreaterThan(0)
+    expect(audioFrame.onsetEnv).toBeLessThan(1)
+  })
+})

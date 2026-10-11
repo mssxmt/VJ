@@ -56,6 +56,14 @@ export class SpectralFlux {
     this.refractoryFrames = refractoryFrames
   }
 
+  /** Clear detection state (source switches reuse the detector; the old
+   *  spectrum's delta against the new source would fire a phantom onset). */
+  reset(): void {
+    this.prev.fill(0)
+    this.history.length = 0
+    this.cooldown = 0
+  }
+
   update(freqData: Float32Array, sensitivity: number): FluxResult {
     let flux = 0
     for (let i = 0; i < freqData.length; i++) {

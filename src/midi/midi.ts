@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { parseMidiMessage, mappingKey, serializeMappings, deserializeMappings } from './mapping'
+import { parseMidiMessage, parseRealtime, mappingKey, serializeMappings, deserializeMappings } from './mapping'
+import { transport } from '../control/transport'
 import { useParamStore } from '../control/store'
 import { findParam, clamp01ToRange } from '../control/params'
 
@@ -36,6 +37,16 @@ export const useMidiStore = create<MidiState>((set, get) => ({
         names.push(input.name ?? 'unknown')
         input.onmidimessage = (e: MIDIMessageEvent) => {
           if (!e.data) return
+          // Realtime transport messages are never learned and never mapped.
+          const realtime = parseRealtime(e.data)
+          if (realtime) {
+            if (realtime === 'clock') transport.midiClock()
+            else if (realtime === 'start') transport.midiStart()
+            else if (realtime === 'continue') transport.midiContinue()
+            else if (realtime === 'stop') transport.midiStop()
+            else transport.midiSongPosition(realtime.spp)
+            return
+          }
           const msg = parseMidiMessage(e.data)
           if (!msg) return
           const key = mappingKey(msg)

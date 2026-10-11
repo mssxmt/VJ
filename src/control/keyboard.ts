@@ -1,48 +1,41 @@
+// Keyboard performance controls. Every action routes through the shared
+// command dispatcher (source 'keyboard') so UI/MIDI/AUTO behave identically.
+// UI-only keys ('h' hide, 'f' fullscreen) stay in the UI layer.
+import { dispatch } from './commands'
 import { useParamStore } from './store'
 import { getParam } from './params'
 
 /** Toggle a param between 0 and its default (or 1 when the default is 0). */
-function toggleParam(id: string): void {
+function toggleParam(id: string): boolean {
   const s = useParamStore.getState()
-  s.setParam(id, s.values[id] > 0 ? 0 : getParam(id).default || 1)
+  return dispatch({ type: 'parameter.set', id, value: s.values[id] > 0 ? 0 : getParam(id).default || 1 }, 'keyboard').status === 'accepted'
 }
 
-/**
- * Handle a key press. Returns true if the key was consumed.
- * UI-only keys ('h' hide panel, 'f' fullscreen) are handled by the UI layer, not here.
- */
+/** Handle a key press. Returns true if the key was consumed. */
 export function handleKey(key: string): boolean {
   const s = useParamStore.getState()
   switch (key) {
     case ' ':
-      s.setParam('auto.master', s.values['auto.master'] > 0.5 ? 0 : 1)
-      return true
+      return dispatch({ type: 'parameter.set', id: 'auto.master', value: s.values['auto.master'] > 0.5 ? 0 : 1 }, 'keyboard').status === 'accepted'
     case 'r': {
       // Re-roll until the seed actually changes so the machine always regenerates.
       let seed = s.values['machine.seed']
       while (seed === s.values['machine.seed']) seed = Math.floor(Math.random() * 9999)
-      s.setParam('machine.seed', seed)
-      return true
+      return dispatch({ type: 'parameter.set', id: 'machine.seed', value: seed }, 'keyboard').status === 'accepted'
     }
     case 'g':
-      toggleParam('effects.glitch')
-      return true
+      return toggleParam('effects.glitch')
     case 'b':
-      toggleParam('effects.bloom')
-      return true
+      return toggleParam('effects.bloom')
     case 'e':
-      toggleParam('effects.empBeam')
-      return true
+      return toggleParam('effects.empBeam')
     case 'p':
-      toggleParam('machine.pattern')
-      return true
+      return toggleParam('machine.pattern')
     case 't':
-      toggleParam('hud.visible')
-      return true
+      return toggleParam('hud.visible')
     case 'o':
       // Punch-in hold: press starts push+fisheye
-      s.setParam('punch.trigger', 1)
-      return true
+      return dispatch({ type: 'punch.hold', pressed: true }, 'keyboard').status === 'accepted'
     case '1':
     case '2':
     case '3':
@@ -51,21 +44,18 @@ export function handleKey(key: string): boolean {
     case '6':
     case '7':
     case '8':
-    case '9': {
-      s.setParam('machine.seed', Number(key) * 1111) // quick preset seeds
-      return true
-    }
+    case '9':
+      // Quick preset seeds — reassigned to bank slots when Perform lands (P08).
+      return dispatch({ type: 'parameter.set', id: 'machine.seed', value: Number(key) * 1111 }, 'keyboard').status === 'accepted'
     default:
       return false
   }
 }
 
-
 /** Handle a key release (hold-style controls). Returns true if consumed. */
 export function handleKeyUp(key: string): boolean {
   if (key === 'o') {
-    useParamStore.getState().setParam('punch.trigger', 0)
-    return true
+    return dispatch({ type: 'punch.hold', pressed: false }, 'keyboard').status === 'accepted'
   }
   return false
 }

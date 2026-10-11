@@ -14,6 +14,7 @@ import { effectiveValue } from './control/store'
 import { DeckContext, createDeckRuntime, useDeck } from './render/DeckContext'
 import { Panel } from './ui/Panel'
 import { audioEngine } from './audio/engine'
+import { transport } from './control/transport'
 import { useSceneStore } from './scenes/store'
 import { useLookStore } from './scenes/look'
 import { BACKGROUND_KINDS } from './backgrounds/types'
@@ -23,8 +24,12 @@ import { Swarm } from './visuals/Swarm'
 import { Ribbons } from './visuals/Ribbons'
 
 function AudioUpdater() {
-  // Run audio analysis once per frame before consumers read audioFrame
-  useFrame((state) => audioEngine.update(state.clock.elapsedTime))
+  // Run audio analysis once per frame before consumers read audioFrame, then
+  // advance the transport so quantized reservations fire on this frame's beat.
+  useFrame((state) => {
+    audioEngine.update(state.clock.elapsedTime)
+    transport.update()
+  })
   return null
 }
 
