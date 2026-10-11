@@ -3,6 +3,13 @@ import type { SecondaryLayerKind } from '../visuals/registry'
 
 export type { SecondaryLayerKind }
 
+export type LockDomain = 'object' | 'motion' | 'palette' | 'background' | 'lighting' | 'fx' | 'layers'
+
+export interface RandomizationPolicy {
+  lockedDomains: LockDomain[]
+  /** 0 = no change, 1 = full re-roll strength. */
+  intensity: number
+}
 export type SceneValues = Record<string, number>
 
 export interface SecondaryLayer {
@@ -42,6 +49,7 @@ export interface SceneDocument {
   name: string
   tags: string[]
   favorite: boolean
+  randomization: RandomizationPolicy
   generatorVersion: 1
   values: SceneValues
   layers: SecondaryLayer[]

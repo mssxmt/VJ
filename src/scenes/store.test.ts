@@ -230,3 +230,51 @@ describe('scene editing and persistence', () => {
     expect(Object.hasOwn(exported.scenes[0].values, 'punch.trigger')).toBe(false)
   })
 })
+
+describe('variation workflow', () => {
+  it('applies one randomize as a single undo step and honors all-locked no-op', async () => {
+    const { store } = await setup()
+    const before = structuredClone(store.getState().draft!)
+    store.getState().setDraftRandomization({ lockedDomains: ['palette', 'background'] })
+    store.getState().randomizeDraft('variation')
+    const after = store.getState().draft!
+    expect(after.values['machine.seed']).not.toBe(before.values['machine.seed'])
+    expect(after.palette).toEqual(before.palette)
+    // The lock-policy edit and the randomize are two user actions: one undo
+    // reverts exactly the randomize (policy stays), the second restores it.
+    expect(store.getState().past).toHaveLength(2)
+    store.getState().undo()
+    expect(store.getState().draft!.values['machine.seed']).toBe(before.values['machine.seed'])
+    expect(store.getState().draft!.randomization.lockedDomains).toEqual(['palette', 'background'])
+    store.getState().undo()
+    expect(store.getState().draft!.randomization.lockedDomains).toEqual([])
+
+    store.getState().setDraftRandomization({ lockedDomains: ['object', 'motion', 'palette', 'background', 'lighting', 'fx', 'layers'] })
+    const historyLength = store.getState().past.length
+    store.getState().randomizeDraft('remix')
+    expect(store.getState().error).toContain('unlock')
+    expect(store.getState().past).toHaveLength(historyLength)
+    expect(store.getState().draft!.values['machine.seed']).toBe(before.values['machine.seed'])
+  })
+
+  it('candidates try on the program and keep as a new scene without touching the draft', async () => {
+    const { store } = await setup()
+    const draftBefore = structuredClone(store.getState().draft!)
+    store.getState().rollVariations('remix')
+    expect(store.getState().candidates).toHaveLength(8)
+    const candidate = store.getState().candidates![3]
+    store.getState().tryCandidate(3)
+    expect(captureSceneValues()['machine.seed']).toBe(candidate.scene.values['machine.seed'])
+    expect(useLookStore.getState().palette.main).toBe(candidate.scene.palette.main)
+    expect(store.getState().draft!.values).toEqual(draftBefore.values)
+
+    await store.getState().keepCandidate(3)
+    const project = currentProject(store.getState().workspace!)
+    expect(project.scenes).toHaveLength(2)
+    expect(project.scenes[1].values['machine.seed']).toBe(candidate.scene.values['machine.seed'])
+    expect(store.getState().candidates).toBeNull()
+    store.getState().revertCandidatePreview()
+    const active = project.scenes.find((s) => s.id === project.activeSceneId)!
+    expect(captureSceneValues()['machine.seed']).toBe(active.values['machine.seed'])
+  })
+})

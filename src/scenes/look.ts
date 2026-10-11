@@ -45,4 +45,5 @@ export function lookOf(scene: SceneDocument): Pick<LookState, 'palette' | 'light
 
 export function sameLook(a: SceneDocument, b: SceneDocument): boolean {
   return JSON.stringify(lookOf(a)) === JSON.stringify(lookOf(b))
+    && JSON.stringify(a.randomization) === JSON.stringify(b.randomization)
 }

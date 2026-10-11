@@ -1,14 +1,18 @@
 import { SCENE_PARAMS } from '../control/params'
 import { DEFAULT_PALETTE, type MaterialPreset, type Palette } from '../visuals/types'
 import { normalizeLayerParams, type SecondaryLayerKind } from '../visuals/registry'
-import type { BackgroundConfig, LightingConfig, ProjectDocument, RecoveryDraft, SceneDocument, SecondaryLayer, WorkspaceDocument } from './types'
+import type { BackgroundConfig, LightingConfig, LockDomain, ProjectDocument, RandomizationPolicy, RecoveryDraft, SceneDocument, SecondaryLayer, WorkspaceDocument } from './types'
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024
 
 const SCENE_KEYS: Record<string, true> = {
   id: true, revision: true, name: true, tags: true, favorite: true,
   generatorVersion: true, values: true, layers: true, background: true,
-  palette: true, lighting: true,
+  palette: true, lighting: true, randomization: true,
+}
+const LOCK_DOMAINS: Record<string, true> = {
+  object: true, motion: true, palette: true, background: true,
+  lighting: true, fx: true, layers: true,
 }
 const PROJECT_KEYS: Record<string, true> = {
   format: true, schemaVersion: true, id: true, name: true, scenes: true,
@@ -31,6 +35,7 @@ const DEFAULT_LOOK = {
     keyColor: '#ffffff', keyIntensity: 3.5, fillColor: '#ffffff',
     fillIntensity: 1, ambient: 0.4, envIntensity: 0.45,
   } as LightingConfig,
+  randomization: { lockedDomains: [], intensity: 0.5 } as RandomizationPolicy,
 }
 
 function hexColor(value: unknown, label: string): string {
@@ -114,6 +119,23 @@ function parseLighting(value: unknown): LightingConfig {
   }
 }
 
+
+function parseRandomization(value: unknown): RandomizationPolicy {
+  const input = object(value, { lockedDomains: true, intensity: true }, 'Scene randomization')
+  const domains = array(input.lockedDomains, 0, 7, 'Randomization lockedDomains')
+  const unique: LockDomain[] = []
+  for (const domain of domains) {
+    if (typeof domain !== 'string' || !LOCK_DOMAINS[domain]) {
+      throw new Error('Randomization lockedDomains entries must be valid lock domains')
+    }
+    if (!unique.includes(domain as LockDomain)) unique.push(domain as LockDomain)
+  }
+  if (typeof input.intensity !== 'number' || !Number.isFinite(input.intensity)
+    || input.intensity < 0 || input.intensity > 1) {
+    throw new Error('Randomization intensity must be a finite number 0..1')
+  }
+  return { lockedDomains: unique, intensity: input.intensity }
+}
 function parseBackground(value: unknown): BackgroundConfig {
   const input = object(value, { colors: true }, 'Scene background')
   const colors = array(input.colors, 2, 2, 'Scene background colors')
@@ -231,6 +253,7 @@ function scene(value: unknown, allowBlankName: boolean): SceneDocument {
     background: parseBackground(input.background),
     palette: parsePalette(input.palette),
     lighting: parseLighting(input.lighting),
+    randomization: parseRandomization(input.randomization),
   }
 }
 

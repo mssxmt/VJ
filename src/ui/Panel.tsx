@@ -7,6 +7,7 @@ import { handleKey, handleKeyUp } from '../control/keyboard'
 import { recorder, type RecFormat } from '../recorder'
 import { SceneLibrary } from './SceneLibrary'
 import { WorldEditor } from './WorldEditor'
+import { VariationTray } from './VariationTray'
 
 const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud', 'background']
 
@@ -173,6 +174,7 @@ export function Panel() {
       {learning && <div className="learn-hint">Move a MIDI control to assign…</div>}
       <SceneLibrary />
       <WorldEditor />
+      <VariationTray />
       <div className="tabs">
         {GROUPS.map((g) => (
           <button key={g} className={tab === g ? 'active' : ''} onClick={() => setTab(g)}>

@@ -25,6 +25,7 @@ export function createScene(name = 'Current Machine', values?: Record<string, nu
     background: { colors: [...DEFAULT_BACKGROUND.colors] as [string, string] },
     palette: { ...DEFAULT_PALETTE },
     lighting: { ...DEFAULT_LIGHTING },
+    randomization: { lockedDomains: [], intensity: 0.5 },
   }
 }
 

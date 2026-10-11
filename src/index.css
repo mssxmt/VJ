@@ -81,3 +81,13 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .world-number input { box-sizing: border-box; width: 100%; min-width: 0; background: #17191d; color: #eee; border: 1px solid #555; border-radius: 3px; padding: 2px 4px; font: inherit; }
 .world-vec { display: grid; grid-template-columns: 1fr; gap: 2px; }
 .world-editor input[type='color'] { width: 34px; height: 20px; padding: 0; border: 1px solid #555; background: #17191d; }
+.variation-tray { margin: 5px 0; }
+.variation-tray summary { cursor: pointer; overflow-wrap: anywhere; }
+.variation-tray fieldset { border: 0; padding: 5px 0 0; margin: 0; min-width: 0; }
+.lock-chip { padding: 1px 6px !important; font-size: 11px; }
+.lock-chip.locked { background: #3d2f16 !important; border-color: #a87832 !important; color: #ffc26b !important; }
+.mode-chip.active { background: #4af; border-color: #4af; color: #000; }
+.candidate-list { border: 1px solid #3a3f46; border-radius: 3px; padding: 5px; margin: 5px 0; max-height: 150px; overflow-y: auto; }
+.candidate-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 2px 0; }
+.candidate-summary { color: #9fc2d8; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.candidate-row .scene-actions { margin: 0; }

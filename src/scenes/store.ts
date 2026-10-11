@@ -4,9 +4,10 @@ import { applySceneValues, captureSceneValues } from '../control/store'
 import { applySceneLook, sameLook } from './look'
 import { createScene as newScene, createWorkspace } from './defaults'
 import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
+import { AllDomainsLockedError, generateCandidates, randomizeScene, type RandomizeMode, type SceneCandidate } from './randomize'
 import { MAX_IMPORT_BYTES, parseProject, parseScene, parseWorkspace } from './schema'
 import { sceneRepository } from './repository'
-import type { ProjectDocument, RecoveryDraft, SceneDocument, SceneRepository, SecondaryLayer, SecondaryLayerKind, WorkspaceDocument } from './types'
+import type { ProjectDocument, RandomizationPolicy, RecoveryDraft, SceneDocument, SceneRepository, SecondaryLayer, SecondaryLayerKind, WorkspaceDocument } from './types'
 interface SceneState {
   status: 'loading' | 'ready' | 'error'
   workspace: WorkspaceDocument | null
@@ -20,6 +21,8 @@ interface SceneState {
   future: SceneDocument[]
   deletedScene: SceneDocument | null
   pendingRecovery: RecoveryDraft | null
+  candidates: SceneCandidate[] | null
+  previewingCandidate: boolean
   initialize: () => Promise<void>
   selectScene: (id: string, discard?: boolean) => void
   selectProject: (id: string, discard?: boolean) => void
@@ -29,6 +32,13 @@ interface SceneState {
   removeDraftLayer: (layerId: string) => void
   updateDraftLayer: (layerId: string, patch: Partial<Omit<SecondaryLayer, 'id' | 'params'>>) => void
   setDraftLayerParam: (layerId: string, paramId: string, value: number) => void
+  setDraftRandomization: (patch: Partial<RandomizationPolicy>) => void
+  randomizeDraft: (mode: RandomizeMode) => void
+  rollVariations: (mode: RandomizeMode) => void
+  clearCandidates: () => void
+  tryCandidate: (index: number) => void
+  keepCandidate: (index: number) => Promise<void>
+  revertCandidatePreview: () => void
   setDraftParam: (id: string, value: number) => void
   beginEdit: () => void
   endEdit: () => void
@@ -182,6 +192,7 @@ export function createSceneStore(
       status: 'loading', workspace: null, draft: null, dirty: false, busy: false,
       error: null, controlMode: 'live', previewing: false, past: [], future: [],
       deletedScene: null, pendingRecovery: null,
+      candidates: null, previewingCandidate: false,
 
       initialize: () => {
         if (get().status === 'ready') return Promise.resolve()
@@ -295,6 +306,64 @@ export function createSceneStore(
           }),
         })
       }),
+      setDraftRandomization: (patch) => withErrors(() => {
+        const state = ready()
+        const next = { ...state.draft.randomization, ...patch }
+        if (!Number.isFinite(next.intensity) || next.intensity < 0 || next.intensity > 1) {
+          throw new Error('Randomization intensity must be 0..1')
+        }
+        edit({ ...state.draft, randomization: next })
+      }),
+      randomizeDraft: (mode) => withErrors(() => {
+        const state = ready()
+        // One edit() call = exactly one undo entry restoring the prior draft.
+        const varied = randomizeScene({ scene: state.draft, mode, seed: Math.floor(Math.random() * 0xffffffff) })
+        edit({ ...varied, randomization: state.draft.randomization })
+      }),
+      rollVariations: (mode) => withErrors(() => {
+        const state = ready()
+        try {
+          set({ candidates: generateCandidates(state.draft, mode, Math.floor(Math.random() * 0xffffffff), 8), error: null })
+        } catch (error) {
+          if (error instanceof AllDomainsLockedError) throw error
+          fail(error)
+        }
+      }),
+      clearCandidates: () => set({ candidates: null }),
+      tryCandidate: (index) => withErrors(() => {
+        const state = idle()
+        const candidate = state.candidates?.[index]
+        if (!candidate) throw new Error('Candidate not found')
+        // Live full-size preview on the program output; the draft stays intact.
+        live.apply(candidate.scene.values)
+        applySceneLook(candidate.scene)
+        set({ previewing: true, previewingCandidate: true })
+        scheduleRecovery()
+      }),
+      keepCandidate: async (index) => {
+        try {
+          const state = idle()
+          const candidate = state.candidates?.[index]
+          if (!candidate) throw new Error('Candidate not found')
+          const saved = parseScene({
+            ...candidate.scene,
+            id: crypto.randomUUID(),
+            revision: 1,
+            name: `${state.draft.name.slice(0, 100).trim() || 'Scene'} var ${index + 1}`,
+          })
+          await addScene(saved)
+          set({ candidates: null, previewingCandidate: false })
+        } catch (error) { fail(error) }
+      },
+      revertCandidatePreview: () => withErrors(() => {
+        const state = idle()
+        const project = currentProject(state.workspace)
+        const active = sceneIn(project, project.activeSceneId)
+        live.apply(active.values)
+        applySceneLook(active)
+        set({ previewing: false, previewingCandidate: false })
+        scheduleRecovery()
+      }),
       setDraftParam: (id, value) => withErrors(() => {
         const state = ready()
         const def = getParam(id)
@@ -392,7 +461,7 @@ export function createSceneStore(
         const scene = sceneIn(project, id)
         live.apply(scene.values)
         applySceneLook(scene)
-        set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: id }), previewing: false })
+        set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: id }), previewing: false, previewingCandidate: false })
         scheduleRecovery()
       }),
       previewDraft: () => withErrors(() => {
