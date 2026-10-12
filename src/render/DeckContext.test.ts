@@ -1,39 +1,40 @@
 import { describe, expect, it } from 'vitest'
-import { createDeckRuntime } from './DeckContext'
+import { createSnapshotDeckRuntime } from './DeckContext'
+import { createScene } from '../scenes/defaults'
 
 describe('deck runtime ownership', () => {
-  it('keeps orientation, tracking and punch state independent between decks', () => {
-    const a = createDeckRuntime(() => 0)
-    const b = createDeckRuntime(() => 0)
-    a.punch.value = 0.8
-    a.tracking.generation = 3
-    a.tracking.parts.push({
-      mesh: {} as never,
-      partId: 1,
-      band: 0,
-      flatIndex: 0,
-      poseStamp: 0,
-    })
-    a.orientation.quaternion.set(0, 0, 0, 1)
-    expect(b.punch.value).toBe(0)
-    expect(b.tracking.generation).toBe(0)
-    expect(b.tracking.parts).toHaveLength(0)
-    expect(b.orientation.quaternion.w).toBe(1)
+  it('snapshot deck loads scenes and notifies subscribers', () => {
+    const deck = createSnapshotDeckRuntime() as ReturnType<typeof createSnapshotDeckRuntime> & { __load: (s: ReturnType<typeof createScene>) => void }
+    const loads: number[] = []
+    const looks: number[] = []
+    deck.onSceneEpoch(() => loads.push(1))
+    deck.onLookChange(() => looks.push(1))
+    const scene = createScene('Loaded')
+    scene.values['machine.seed'] = 555
+    scene.palette.main = '#123456'
+    deck.__load(scene)
+    expect(deck.read('machine.seed')).toBe(555)
+    expect(deck.look().palette.main).toBe('#123456')
+    expect(loads).toHaveLength(1)
+    expect(looks).toHaveLength(1)
+    expect(deck.valuesVersion()).toBeGreaterThan(0)
   })
 
-  it('resolves parameters through the deck-owned reader', () => {
-    const values: Record<string, number> = { 'effects.bloom': 2.5 }
-    const deck = createDeckRuntime((id) => values[id] ?? 0)
-    expect(deck.read('effects.bloom')).toBe(2.5)
-    values['effects.bloom'] = 0.5
-    expect(deck.read('effects.bloom')).toBe(0.5)
+  it('keeps punch/tracking state independent between decks', () => {
+    const a = createSnapshotDeckRuntime()
+    const b = createSnapshotDeckRuntime()
+    a.punch.value = 0.8
+    a.tracking.generation = 3
+    expect(b.punch.value).toBe(0)
+    expect(b.tracking.generation).toBe(0)
   })
 
   it('never touches the DOM at creation or read time', () => {
     expect(() => {
-      const deck = createDeckRuntime(() => 1)
+      const deck = createSnapshotDeckRuntime()
       deck.read('machine.seed')
-      deck.punch.value = 0.1
+      deck.values()
+      deck.look()
     }).not.toThrow()
   })
 })

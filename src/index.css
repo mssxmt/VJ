@@ -93,3 +93,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .candidate-row .scene-actions { margin: 0; }
 .transport-readout { color:#8ddd9f; font-size:11px; min-width: 130px; }
 .tap-btn { padding: 2px 8px !important; }
+.performance-panel { border-block: 1px solid #3a3f46; padding: 6px 0; }
+.fader-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.fader-row input[type='range'] { flex: 1; }
+.fader-row span { color: #8ddd9f; font-weight: bold; }

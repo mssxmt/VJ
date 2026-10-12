@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { getParam, normalizeParamValue } from '../control/params'
 import { applySceneValues, captureSceneValues } from '../control/store'
 import { applySceneLook, sameLook } from './look'
+import { usePerformanceStore } from '../performance/store'
 import { createScene as newScene, createWorkspace } from './defaults'
 import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
 import { AllDomainsLockedError, generateCandidates, randomizeScene, type RandomizeMode, type SceneCandidate } from './randomize'
@@ -459,8 +460,9 @@ export function createSceneStore(
         const state = idle()
         const project = currentProject(state.workspace)
         const scene = sceneIn(project, id)
-        live.apply(scene.values)
-        applySceneLook(scene)
+        // P07: the program output switches through the two-deck machine (the
+        // take commits the scene back onto the live stores when it lands).
+        usePerformanceStore.getState().take(scene, 'cut')
         set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: id }), previewing: false, previewingCandidate: false })
         scheduleRecovery()
       }),
@@ -469,6 +471,7 @@ export function createSceneStore(
         live.apply(state.draft.values)
         applySceneLook(state.draft)
         const project = currentProject(state.workspace)
+        void project
         set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: state.draft.id }), previewing: true })
         scheduleRecovery()
       }),

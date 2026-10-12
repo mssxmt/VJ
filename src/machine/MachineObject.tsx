@@ -20,10 +20,9 @@ import { createPanelTexture } from './panelTexture'
 import { createRng, range } from '../lib/random'
 import { audioFrame } from '../audio/frame'
 import { BAND_COUNT, HIGH_BAND } from '../audio/bands'
-import { useParamStore } from '../control/store'
 import { MAX_TRACKED } from '../control/params'
 import { useDeck } from '../render/DeckContext'
-import { useLookStore } from '../scenes/look'
+import { useSyncExternalStore } from 'react'
 import type { Palette } from '../visuals/types'
 
 // --- Part geometries -------------------------------------------------------
@@ -239,7 +238,10 @@ function buildScatter(copies: number, flat: FlatPart[]): Scatter[] {
 
 export function MachineObject() {
   const deck = useDeck()
-  const values = useParamStore((s) => s.values)
+  // Structural values come from THIS deck (live store on A, snapshot on B);
+  // the version is structural-only so AUTO modulation never regenerates.
+  useSyncExternalStore(deck.onValuesChange, deck.valuesVersion, deck.valuesVersion)
+  const values = deck.values()
   const config: MachineConfig = {
     seed: values['machine.seed'],
     pattern: values['machine.pattern'] > 0.5 ? 'organism' : 'machine',
@@ -268,7 +270,8 @@ export function MachineObject() {
       }
     })
   }, [config.seed, config.symmetry])
-  const palette = useLookStore((s) => s.palette)
+  useSyncExternalStore(deck.onLookChange, () => deck.look().palette.main + deck.look().palette.emission, () => '')
+  const palette = deck.look().palette
   const visible = values['machine.visible'] > 0.5
   // Hide the primary object without unmounting: mesh refs stay alive but the
   // tracking brackets must not keep framing an offstage object.

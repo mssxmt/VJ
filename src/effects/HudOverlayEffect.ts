@@ -23,7 +23,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 }
 `
 
-class HudOverlayEffectImpl extends Effect {
+export class HudOverlayEffectImpl extends Effect {
   constructor() {
     super('HudOverlayEffect', fragmentShader, {
       uniforms: new Map<string, Uniform>([

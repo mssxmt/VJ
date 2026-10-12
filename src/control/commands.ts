@@ -30,9 +30,8 @@ function launchScene(sceneId: string): CommandResult {
   if (state.status !== 'ready' || !state.workspace) return { status: 'rejected', reason: 'Scene library is not ready' }
   if (state.busy) return { status: 'rejected', reason: 'A library change is still being saved' }
   const project = currentProject(state.workspace)
-  if (!project.scenes.some((scene) => scene.id === sceneId)) {
-    return { status: 'rejected', reason: 'Scene not found' }
-  }
+  const scene = project.scenes.find((s) => s.id === sceneId)
+  if (!scene) return { status: 'rejected', reason: 'Scene not found' }
   state.cutScene(sceneId)
   return { status: 'accepted' }
 }

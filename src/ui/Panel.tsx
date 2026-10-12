@@ -9,6 +9,7 @@ import { transport } from '../control/transport'
 import { SceneLibrary } from './SceneLibrary'
 import { WorldEditor } from './WorldEditor'
 import { VariationTray } from './VariationTray'
+import { PerformancePanel } from './PerformancePanel'
 
 const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud', 'background']
 
@@ -194,6 +195,7 @@ export function Panel() {
       </div>
       {error && <div className="error">{error}</div>}
       {learning && <div className="learn-hint">Move a MIDI control to assign…</div>}
+      <PerformancePanel />
       <SceneLibrary />
       <WorldEditor />
       <VariationTray />

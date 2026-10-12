@@ -26,7 +26,7 @@ void mainUv(inout vec2 uv) {
 }
 `
 
-class FisheyeEffectImpl extends Effect {
+export class FisheyeEffectImpl extends Effect {
   constructor({ intensity = 0 } = {}) {
     super('FisheyeEffect', fragmentShader, {
       uniforms: new Map([['intensity', new Uniform(intensity)]]),

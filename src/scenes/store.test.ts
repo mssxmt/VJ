@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applySceneValues, captureSceneValues, resetParams, useParamStore } from '../control/store'
 import { useLookStore } from './look'
+import { usePerformanceStore } from '../performance/store'
 import { createSceneStore, currentProject } from './store'
 import type { SceneRepository, WorkspaceDocument } from './types'
 
@@ -28,6 +29,17 @@ afterEach(() => {
   vi.clearAllTimers()
   vi.useRealTimers()
 })
+
+/** Flush a pending performance take like the renderer would: warm deck B
+ *  (markReady) then pump the transition loop until it commits. */
+async function flushTake(): Promise<void> {
+  const perf = usePerformanceStore.getState()
+  perf.markReady()
+  for (let i = 0; i < 5 && (usePerformanceStore.getState().pending || usePerformanceStore.getState().transition); i++) {
+    usePerformanceStore.getState().pump(performance.now() / 1000 + i * 5)
+    await Promise.resolve()
+  }
+}
 
 async function setup() {
   const repository = new MemoryRepository()
@@ -58,6 +70,7 @@ describe('scene editing and persistence', () => {
     // Cut applies the saved revision, not the newest draft.
     const savedId = currentProject(store.getState().workspace!).scenes[0].id
     store.getState().cutScene(savedId)
+    await flushTake()
     expect(useLookStore.getState().palette.main).toBe('#0088ff')
     expect(useLookStore.getState().layers).toHaveLength(0)
 
@@ -80,6 +93,7 @@ describe('scene editing and persistence', () => {
     await store.getState().save()
     expect(captureSceneValues()).toEqual(original)
     store.getState().cutScene(id)
+    await flushTake()
     expect(captureSceneValues()['machine.seed']).toBe(818)
     expect(store.getState().dirty).toBe(false)
 
