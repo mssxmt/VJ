@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { PARAMS, SCENE_PARAMS, getParam, normalizeParamValue } from './params'
+import { macroOffsets } from './macros'
 
 interface ParamState {
   values: Record<string, number>
@@ -28,8 +29,9 @@ export const modulation = new Map<string, number>()
 export function effectiveValue(id: string): number {
   const p = getParam(id)
   const base = useParamStore.getState().values[id] ?? p.default
+  const macro = macroOffsets.get(id) ?? 0
   const mod = modulation.get(id) ?? 0
-  return Math.min(p.max, Math.max(p.min, base + mod))
+  return Math.min(p.max, Math.max(p.min, base + macro + mod))
 }
 
 export function captureSceneValues(): Record<string, number> {

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applySceneValues, captureSceneValues, resetParams, useParamStore } from '../control/store'
 import { useLookStore } from './look'
 import { usePerformanceStore } from '../performance/store'
-import { createSceneStore, currentProject } from './store'
+import { dispatch } from '../control/commands'
+import { createSceneStore, currentProject, useSceneStore } from './store'
 import type { SceneRepository, WorkspaceDocument } from './types'
 
 class MemoryRepository implements SceneRepository {
@@ -29,6 +30,17 @@ afterEach(() => {
   vi.clearAllTimers()
   vi.useRealTimers()
 })
+
+/** dispatch() talks to the singleton stores; mirror the isolated store in. */
+function mirrorToSingleton(store: ReturnType<typeof createSceneStore>): void {
+  const s = store.getState()
+  useSceneStore.setState({
+    status: s.status, workspace: s.workspace, draft: s.draft, dirty: s.dirty,
+    busy: s.busy, error: s.error, controlMode: s.controlMode, previewing: s.previewing,
+    past: s.past, future: s.future, deletedScene: s.deletedScene, pendingRecovery: s.pendingRecovery,
+    candidates: s.candidates, previewingCandidate: s.previewingCandidate,
+  })
+}
 
 /** Flush a pending performance take like the renderer would: warm deck B
  *  (markReady) then pump the transition loop until it commits. */
@@ -69,7 +81,8 @@ describe('scene editing and persistence', () => {
     await store.getState().save()
     // Cut applies the saved revision, not the newest draft.
     const savedId = currentProject(store.getState().workspace!).scenes[0].id
-    store.getState().cutScene(savedId)
+    mirrorToSingleton(store)
+    dispatch({ type: 'scene.launch', sceneId: savedId }, 'ui')
     await flushTake()
     expect(useLookStore.getState().palette.main).toBe('#0088ff')
     expect(useLookStore.getState().layers).toHaveLength(0)
@@ -92,7 +105,8 @@ describe('scene editing and persistence', () => {
 
     await store.getState().save()
     expect(captureSceneValues()).toEqual(original)
-    store.getState().cutScene(id)
+    mirrorToSingleton(store)
+    dispatch({ type: 'scene.launch', sceneId: id }, 'ui')
     await flushTake()
     expect(captureSceneValues()['machine.seed']).toBe(818)
     expect(store.getState().dirty).toBe(false)

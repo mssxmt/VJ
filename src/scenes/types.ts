@@ -56,6 +56,8 @@ export interface SceneDocument {
   background: BackgroundConfig
   palette: Palette
   lighting: LightingConfig
+  /** 8 performance macros; stored per scene, driven live. */
+  macros: MacroDefinition[]
 }
 
 export interface ProjectDocument {
@@ -74,12 +76,34 @@ export interface RecoveryDraft {
   scene: SceneDocument
 }
 
+/** One pad assignment; slots reference scenes, never copy them. */
+export type SetlistSlot = string | null
+
+export interface Setlist {
+  /** 16 banks x 16 slots of sceneIds (null = empty pad). */
+  banks: SetlistSlot[][]
+}
+
+export interface MacroBinding {
+  /** Registry param id (continuous, non-global). */
+  paramId: string
+  min: number
+  max: number
+  invert: boolean
+}
+
+export interface MacroDefinition {
+  name: string
+  bindings: MacroBinding[]
+}
+
 export interface WorkspaceDocument {
   version: 1
   projects: ProjectDocument[]
   activeProjectId: string
   selectedSceneId: string
   recovery: RecoveryDraft | null
+  setlist: Setlist
 }
 
 export interface SceneRepository {

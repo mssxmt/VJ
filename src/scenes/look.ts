@@ -7,6 +7,7 @@ import { create } from 'zustand'
 import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING } from './defaults'
 import { DEFAULT_PALETTE } from '../visuals/types'
 import type { LightingConfig, SceneDocument, SecondaryLayer } from './types'
+import { activateMacros } from '../control/macros'
 import type { Palette } from '../visuals/types'
 
 interface LookState {
@@ -25,6 +26,7 @@ export const useLookStore = create<LookState>(() => ({
 
 /** Publish one scene's look to the live renderer (Cut / Preview / boot). */
 export function applySceneLook(scene: SceneDocument): void {
+  activateMacros(scene.macros)
   useLookStore.setState({
     palette: { ...scene.palette },
     lighting: { ...scene.lighting },

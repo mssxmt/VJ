@@ -4,16 +4,24 @@
 // exactly once at their beat/bar boundary.
 import { useParamStore } from './store'
 import { transport, type Quantize } from './transport'
+import { useMacroStore } from './macros'
 import { useSceneStore, currentProject } from '../scenes/store'
+import { usePerformanceStore } from '../performance/store'
 import type { RandomizeMode } from '../scenes/randomize'
 
 export type CommandSource = 'ui' | 'keyboard' | 'midi' | 'auto'
 
 export type Command =
   | { type: 'scene.launch'; sceneId: string; quantize?: Quantize }
+  | { type: 'slot.launch'; bank: number; slot: number; quantize?: Quantize }
   | { type: 'scene.next'; quantize?: Quantize }
   | { type: 'scene.previous'; quantize?: Quantize }
+  | { type: 'bank.next' }
+  | { type: 'bank.previous' }
   | { type: 'parameter.set'; id: string; value: number }
+  | { type: 'macro.set'; index: number; value01: number }
+  | { type: 'crossfade.set'; value01: number }
+  | { type: 'blackout.set'; on: boolean }
   | { type: 'punch.hold'; pressed: boolean }
   | { type: 'transport.tap' }
   | { type: 'transport.start' }
@@ -25,14 +33,26 @@ export interface CommandResult {
   reason?: string
 }
 
-function launchScene(sceneId: string): CommandResult {
+function findSceneById(sceneId: string) {
+  const state = useSceneStore.getState()
+  if (state.status !== 'ready' || !state.workspace) return null
+  const project = currentProject(state.workspace)
+  return project.scenes.find((scene) => scene.id === sceneId) ?? null
+}
+
+function launchSceneDoc(sceneId: string, quantize: Quantize): CommandResult {
   const state = useSceneStore.getState()
   if (state.status !== 'ready' || !state.workspace) return { status: 'rejected', reason: 'Scene library is not ready' }
   if (state.busy) return { status: 'rejected', reason: 'A library change is still being saved' }
-  const project = currentProject(state.workspace)
-  const scene = project.scenes.find((s) => s.id === sceneId)
+  const scene = findSceneById(sceneId)
   if (!scene) return { status: 'rejected', reason: 'Scene not found' }
-  state.cutScene(sceneId)
+  const armed = usePerformanceStore.getState()
+  const kind = armed.armedKind
+  const effectiveQuantize = quantize !== 'off' ? quantize : armed.armedQuantize
+  // The library tracks the playing scene; the performance machine drives the
+  // program output and commits back onto the live stores when it lands.
+  state.cutScene(scene.id)
+  usePerformanceStore.getState().take(scene, kind, effectiveQuantize)
   return { status: 'accepted' }
 }
 
@@ -44,17 +64,38 @@ function stepScene(direction: 1 | -1): CommandResult {
   if (index < 0) return { status: 'rejected', reason: 'Playing scene not found' }
   if (project.scenes.length < 2) return { status: 'noop', reason: 'Only one scene in the project' }
   const next = (index + direction + project.scenes.length) % project.scenes.length
-  return launchScene(project.scenes[next].id)
+  return launchSceneDoc(project.scenes[next].id, 'off')
+}
+
+function slotSceneId(bank: number, slot: number): string | null {
+  const state = useSceneStore.getState()
+  if (state.status !== 'ready' || !state.workspace) return null
+  return state.workspace.setlist.banks[bank]?.[slot] ?? null
 }
 
 function executeImmediate(command: Command): CommandResult {
   switch (command.type) {
     case 'scene.launch':
-      return launchScene(command.sceneId)
+      return launchSceneDoc(command.sceneId, command.quantize ?? 'off')
+    case 'slot.launch': {
+      const sceneId = slotSceneId(command.bank, command.slot)
+      if (!sceneId) return { status: 'noop', reason: 'Empty pad' }
+      return launchSceneDoc(sceneId, command.quantize ?? 'off')
+    }
     case 'scene.next':
       return stepScene(1)
     case 'scene.previous':
       return stepScene(-1)
+    case 'bank.next': {
+      const perf = usePerformanceStore.getState()
+      perf.setBank((perf.currentBank + 1) % 16)
+      return { status: 'accepted' }
+    }
+    case 'bank.previous': {
+      const perf = usePerformanceStore.getState()
+      perf.setBank((perf.currentBank + 15) % 16)
+      return { status: 'accepted' }
+    }
     case 'parameter.set': {
       try {
         useParamStore.getState().setParam(command.id, command.value)
@@ -63,6 +104,15 @@ function executeImmediate(command: Command): CommandResult {
       }
       return { status: 'accepted' }
     }
+    case 'macro.set':
+      useMacroStore.getState().setMacro(command.index, command.value01)
+      return { status: 'accepted' }
+    case 'crossfade.set':
+      usePerformanceStore.getState().setFader(command.value01)
+      return { status: 'accepted' }
+    case 'blackout.set':
+      usePerformanceStore.getState().setBlackout(command.on)
+      return { status: 'accepted' }
     case 'punch.hold':
       useParamStore.getState().setParam('punch.trigger', command.pressed ? 1 : 0)
       return { status: 'accepted' }
@@ -84,20 +134,21 @@ function executeImmediate(command: Command): CommandResult {
   }
 }
 
+const QUANTIZABLE: Record<string, true> = {
+  'scene.launch': true, 'slot.launch': true, 'scene.next': true, 'scene.previous': true,
+}
+
 /** Dispatch one command. Quantized scene commands return 'pending' and fire
  *  via transport.update() at their boundary. */
 export function dispatch(command: Command, _source: CommandSource = 'ui'): CommandResult {
   const quantize = (command as { quantize?: Quantize }).quantize ?? 'off'
-  const quantizable = command.type === 'scene.launch' || command.type === 'scene.next' || command.type === 'scene.previous'
-  if (quantizable && quantize !== 'off') {
-    // Validate now so a bad sceneId rejects immediately, not at the boundary.
+  if (QUANTIZABLE[command.type] === true && quantize !== 'off') {
+    // Validate now so a bad target rejects immediately, not at the boundary.
     if (command.type === 'scene.launch') {
-      const state = useSceneStore.getState()
-      if (state.status !== 'ready' || !state.workspace) return { status: 'rejected', reason: 'Scene library is not ready' }
-      const project = currentProject(state.workspace)
-      if (!project.scenes.some((scene) => scene.id === command.sceneId)) {
-        return { status: 'rejected', reason: 'Scene not found' }
-      }
+      if (!findSceneById(command.sceneId)) return { status: 'rejected', reason: 'Scene not found' }
+    }
+    if (command.type === 'slot.launch' && !slotSceneId(command.bank, command.slot)) {
+      return { status: 'noop', reason: 'Empty pad' }
     }
     const fired = transport.reserve(quantize, () => {
       executeImmediate({ ...command, quantize: 'off' } as Command)

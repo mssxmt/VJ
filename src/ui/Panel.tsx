@@ -10,6 +10,9 @@ import { SceneLibrary } from './SceneLibrary'
 import { WorldEditor } from './WorldEditor'
 import { VariationTray } from './VariationTray'
 import { PerformancePanel } from './PerformancePanel'
+import { SceneGrid } from './SceneGrid'
+import { MacroControls } from './MacroControls'
+import { MidiMappingEditor } from './MidiMappingEditor'
 
 const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud', 'background']
 
@@ -102,7 +105,6 @@ export function Panel() {
   }
 
   useEffect(() => {
-    useMidiStore.getState().init().catch((e: Error) => setError(`MIDI: ${e.message}`))
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey || isEditingText(e.target)) return
       if (e.key === ' ' && e.target instanceof Element && e.target.closest('button, summary, a[href]')) return
@@ -196,6 +198,9 @@ export function Panel() {
       {error && <div className="error">{error}</div>}
       {learning && <div className="learn-hint">Move a MIDI control to assign…</div>}
       <PerformancePanel />
+      <SceneGrid />
+      <MacroControls />
+      <MidiMappingEditor />
       <SceneLibrary />
       <WorldEditor />
       <VariationTray />
@@ -212,7 +217,7 @@ export function Panel() {
         ))}
       </div>
       {!midiSupported && <div className="hint">Web MIDI not supported in this browser</div>}
-      <div className="hint">H: hide UI / F: fullscreen / Space: AUTO / R: regenerate / G,B,E: effects / P: pattern / T: HUD / O: punch (hold) / 1-9: seeds</div>
+      <div className="hint">H: hide UI / F: fullscreen / Space: AUTO / R: regenerate / G,B,E: effects / P: pattern / T: HUD / O: punch (hold) / 1-9: pads / [ ]: bank</div>
     </div>
   )
 }

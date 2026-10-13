@@ -52,12 +52,19 @@ interface PerformanceState {
   ready: boolean
   loading: boolean
   lastError: string | null
+  /** Transition kind/quantize armed for the next pad/Cut launch. */
+  armedKind: TransitionKind
+  armedQuantize: Quantize
+  /** Current bank for pad/keyboard slot launching (0..15). */
+  currentBank: number
   /** Frame-mutable output descriptor read by the compositor. */
   output: { mix: number; dip: number; blackout: boolean }
   take: (scene: SceneDocument, kind?: TransitionKind, quantize?: Quantize, durationBeats?: number) => void
   cancelPending: () => void
   setFader: (value: number) => void
   setBlackout: (on: boolean) => void
+  setArmed: (kind: TransitionKind, quantize: Quantize) => void
+  setBank: (bank: number) => void
   clearError: () => void
   /** Called by the renderer each frame: advances the active transition. */
   pump: (now: number) => void
@@ -131,6 +138,9 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
     ready: false,
     loading: false,
     lastError: null,
+    armedKind: 'crossfade',
+    armedQuantize: 'off',
+    currentBank: 0,
     output: { mix: 0, dip: 0, blackout: false },
 
     take(scene, kind = 'cut', quantize = 'off', durationBeats = DEFAULT_DURATION_BEATS) {
@@ -191,6 +201,14 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
 
     setBlackout(on) {
       set({ blackout: on, output: { ...get().output, blackout: on } })
+    },
+
+    setArmed(kind, quantize) {
+      set({ armedKind: kind, armedQuantize: quantize })
+    },
+
+    setBank(bank) {
+      set({ currentBank: Math.min(15, Math.max(0, bank)) })
     },
 
     clearError: () => set({ lastError: null }),

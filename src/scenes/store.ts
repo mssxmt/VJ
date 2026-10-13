@@ -2,7 +2,6 @@ import { create } from 'zustand'
 import { getParam, normalizeParamValue } from '../control/params'
 import { applySceneValues, captureSceneValues } from '../control/store'
 import { applySceneLook, sameLook } from './look'
-import { usePerformanceStore } from '../performance/store'
 import { createScene as newScene, createWorkspace } from './defaults'
 import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
 import { AllDomainsLockedError, generateCandidates, randomizeScene, type RandomizeMode, type SceneCandidate } from './randomize'
@@ -33,6 +32,8 @@ interface SceneState {
   removeDraftLayer: (layerId: string) => void
   updateDraftLayer: (layerId: string, patch: Partial<Omit<SecondaryLayer, 'id' | 'params'>>) => void
   setDraftLayerParam: (layerId: string, paramId: string, value: number) => void
+  setDraftMacros: (macros: SceneDocument['macros']) => void
+  persistSetlist: (banks: (string | null)[][]) => Promise<void>
   setDraftRandomization: (patch: Partial<RandomizationPolicy>) => void
   randomizeDraft: (mode: RandomizeMode) => void
   rollVariations: (mode: RandomizeMode) => void
@@ -89,6 +90,7 @@ function sameScene(a: SceneDocument, b: SceneDocument): boolean {
     && JSON.stringify(a.tags) === JSON.stringify(b.tags)
     && Object.keys(a.values).every((id) => a.values[id] === b.values[id])
     && sameLook(a, b)
+    && JSON.stringify(a.macros) === JSON.stringify(b.macros)
 }
 
 function replaceProject(workspace: WorkspaceDocument, project: ProjectDocument): WorkspaceDocument {
@@ -201,7 +203,12 @@ export function createSceneStore(
         set({ status: 'loading', error: null })
         initialization = (async () => {
           try {
-            const stored = await repository.load()
+            // Watchdog: a tab frozen mid-load can strand the IDB request
+            // forever; surface a retryable error instead of hanging.
+            const stored = await Promise.race([
+              repository.load(),
+              new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Scene storage timed out — retry')), 6000)),
+            ])
             const workspace = stored ? parseWorkspace(stored) : createWorkspace()
             if (!stored) await queueSave(workspace)
             const project = currentProject(workspace)
@@ -365,6 +372,20 @@ export function createSceneStore(
         set({ previewing: false, previewingCandidate: false })
         scheduleRecovery()
       }),
+      setDraftMacros: (macros) => withErrors(() => {
+        const state = ready()
+        // Validate through the parser so a bad binding never enters history.
+        parseScene({ ...state.draft, macros, name: state.draft.name.trim() || 'x' })
+        edit({ ...state.draft, macros: macros.map((m) => ({ name: m.name, bindings: m.bindings.map((b) => ({ ...b })) })) })
+      }),
+      persistSetlist: async (banks) => {
+        try {
+          const state = idle()
+          if (banks.length !== 16 || banks.some((b) => b.length !== 16)) throw new Error('Setlist must be 16 banks of 16 slots')
+          const next = parseWorkspace({ ...state.workspace, setlist: { banks } })
+          await persistChange(next, () => set({ workspace: next }), { allowDraftEditing: true })
+        } catch (error) { fail(error) }
+      },
       setDraftParam: (id, value) => withErrors(() => {
         const state = ready()
         const def = getParam(id)
@@ -457,12 +478,12 @@ export function createSceneStore(
         } catch (error) { fail(error) }
       },
       cutScene: (id) => withErrors(() => {
+        // Marks the library's playing scene. The program switch itself is
+        // driven by the caller through the performance machine (dispatch
+        // scene.launch), which commits back here when the take lands.
         const state = idle()
         const project = currentProject(state.workspace)
-        const scene = sceneIn(project, id)
-        // P07: the program output switches through the two-deck machine (the
-        // take commits the scene back onto the live stores when it lands).
-        usePerformanceStore.getState().take(scene, 'cut')
+        sceneIn(project, id)
         set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: id }), previewing: false, previewingCandidate: false })
         scheduleRecovery()
       }),

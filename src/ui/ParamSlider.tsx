@@ -17,9 +17,9 @@ export function ParamSlider({ id }: { id: string }) {
   const draftMode = useSceneStore((state) => state.controlMode === 'draft') && def.scope !== 'global'
   const draftValue = useSceneStore((state) => state.draft?.values[id])
   const draftUnavailable = useSceneStore((state) => state.status !== 'ready' || state.busy || !!state.pendingRecovery || !state.draft)
-  const learning = useMidiStore((state) => state.learning)
+  const learningTarget = useMidiStore((state) => state.learning?.target)
   const startLearn = useMidiStore((state) => state.startLearn)
-  const mapped = useMidiStore((state) => [...state.mappings.values()].includes(id))
+  const mapped = useMidiStore((state) => state.bindings.some((b) => b.target.kind === 'param' && b.target.id === id))
   const editing = useRef(false)
   const value = (draftMode ? draftValue : liveValue) ?? def.default
   const inputId = `param-${id}`
@@ -87,11 +87,11 @@ export function ParamSlider({ id }: { id: string }) {
       )}
       <span className="param-value">{def.step === 1 ? value : value.toFixed(2)}</span>
       <button
-        className={learning === id ? 'midi-learn learning' : mapped ? 'midi-learn mapped' : 'midi-learn'}
+        className={learningTarget?.kind === 'param' && learningTarget.id === id ? 'midi-learn learning' : mapped ? 'midi-learn mapped' : 'midi-learn'}
         aria-label={`MIDI learn ${def.label} (Live only)`}
-        aria-pressed={learning === id}
+        aria-pressed={learningTarget?.kind === 'param' && learningTarget.id === id}
         title="MIDI learn (Live only): click, then move a controller"
-        onClick={() => startLearn(id)}
+        onClick={() => startLearn({ kind: 'param', id }, def.label)}
       >M</button>
     </div>
   )

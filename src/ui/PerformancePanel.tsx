@@ -1,5 +1,4 @@
 import { usePerformanceStore, type TransitionKind } from '../performance/store'
-import { transport } from '../control/transport'
 
 const KINDS: readonly TransitionKind[] = ['cut', 'crossfade', 'dip']
 const KIND_LABEL: Record<TransitionKind, string> = { cut: 'Cut', crossfade: 'X-fade', dip: 'Dip' }
@@ -65,7 +64,17 @@ export function PerformancePanel() {
             {KIND_LABEL[kind]}
           </button>
         ))}
-        <span className="transport-readout" title="Beats per crossfade/dip">{transport.status().bpm > 0 ? `${usePerformanceStore.getState().pending?.durationBeats ?? 4} beats` : ''}</span>
+        <select
+          aria-label="Quantize for the next launch"
+          title="Quantize: launches fire on the beat grid"
+          value={usePerformanceStore.getState().armedQuantize}
+          onChange={(e) => usePerformanceStore.getState().setArmed(usePerformanceStore.getState().armedKind, e.target.value as 'off' | 'beat' | 'bar' | 'fourBars')}
+        >
+          <option value="off">Free</option>
+          <option value="beat">Beat</option>
+          <option value="bar">Bar</option>
+          <option value="fourBars">4 bars</option>
+        </select>
       </div>
       {lastError && <div className="error" role="alert">{lastError} <button onClick={clearError}>Dismiss</button></div>}
     </div>

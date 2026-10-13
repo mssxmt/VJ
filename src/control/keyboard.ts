@@ -2,6 +2,12 @@
 // command dispatcher (source 'keyboard') so UI/MIDI/AUTO behave identically.
 // UI-only keys ('h' hide, 'f' fullscreen) stay in the UI layer.
 import { dispatch } from './commands'
+import { usePerformanceStore } from '../performance/store'
+
+function slotLaunch(slot: number): boolean {
+  const bank = usePerformanceStore.getState().currentBank
+  return dispatch({ type: 'slot.launch', bank, slot }, 'keyboard').status === 'accepted'
+}
 import { useParamStore } from './store'
 import { getParam } from './params'
 
@@ -45,8 +51,13 @@ export function handleKey(key: string): boolean {
     case '7':
     case '8':
     case '9':
-      // Quick preset seeds — reassigned to bank slots when Perform lands (P08).
-      return dispatch({ type: 'parameter.set', id: 'machine.seed', value: Number(key) * 1111 }, 'keyboard').status === 'accepted'
+      // P08: digits launch the current bank's pads (seed presets moved out —
+      // regenerate with R or vary with the variation tray).
+      return slotLaunch(Number(key) - 1)
+    case '[':
+      return dispatch({ type: 'bank.previous' }, 'keyboard').status === 'accepted'
+    case ']':
+      return dispatch({ type: 'bank.next' }, 'keyboard').status === 'accepted'
     default:
       return false
   }

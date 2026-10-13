@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { useSceneStore } from '../scenes/store'
+import { dispatch } from '../control/commands'
 import { MAX_IMPORT_BYTES } from '../scenes/schema'
 
 function confirmDiscard(): boolean {
@@ -137,7 +138,7 @@ export function SceneLibrary() {
                   <span className="scene-name">{scene.name}</span>
                   <small>{scene.favorite && 'Favorite · '}{!state.previewing && project.activeSceneId === scene.id ? 'Playing' : 'Saved'}{selected?.id === scene.id && state.dirty ? ' · Draft*' : ''}</small>
                 </button>
-                <button disabled={unavailable} aria-label={`Play / Cut saved ${scene.name}`} title="Apply saved scene to Live; keep Draft edits" onClick={() => state.cutScene(scene.id)}>Cut</button>
+                <button disabled={unavailable} aria-label={`Play / Cut saved ${scene.name}`} title="Apply saved scene to Live; keep Draft edits" onClick={() => dispatch({ type: 'scene.launch', sceneId: scene.id }, 'ui')}>Cut</button>
               </li>
             ))}
             {scenes.length === 0 && <li className="scene-empty">No matching scenes.</li>}

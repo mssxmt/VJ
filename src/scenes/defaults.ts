@@ -2,6 +2,8 @@ import { SCENE_PARAMS } from '../control/params'
 import { DEFAULT_PALETTE } from '../visuals/types'
 import type { BackgroundConfig, LightingConfig, ProjectDocument, SceneDocument, WorkspaceDocument } from './types'
 
+export const DEFAULT_MACRO_NAMES = ['Energy', 'Motion', 'Density', 'Color', 'Space', 'Texture', 'FX', 'Mutation'] as const
+
 export const DEFAULT_BACKGROUND: BackgroundConfig = { colors: ['#000000', '#101418'] }
 
 export const DEFAULT_LIGHTING: LightingConfig = {
@@ -26,6 +28,7 @@ export function createScene(name = 'Current Machine', values?: Record<string, nu
     palette: { ...DEFAULT_PALETTE },
     lighting: { ...DEFAULT_LIGHTING },
     randomization: { lockedDomains: [], intensity: 0.5 },
+    macros: DEFAULT_MACRO_NAMES.map((name) => ({ name, bindings: [] })),
   }
 }
 
@@ -52,5 +55,6 @@ export function createWorkspace(): WorkspaceDocument {
     activeProjectId: project.id,
     selectedSceneId: project.activeSceneId,
     recovery: null,
+    setlist: { banks: Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null)) },
   }
 }

@@ -144,6 +144,13 @@ function DeckCameraRig({ camera, interactive }: { camera: THREE.PerspectiveCamer
 
     if (interactive && controls.current) {
       const c = controls.current
+      // A camera born at the origin has a zero orbit radius — OrbitControls
+      // cannot recover from that (it orbits AT the target). Seed a valid
+      // spherical position once; controls own it afterwards.
+      if (camera.position.lengthSq() < 1e-6) {
+        camera.position.setFromSphericalCoords(deck.read('camera.distance'), 1.05, 0.6)
+        camera.lookAt(0, 0, 0)
+      }
       c.autoRotate = true
       c.autoRotateSpeed = deck.read('camera.orbitSpeed') * 10
       if (auto && audioFrame.onset && t - lastCut.current > 0.35) {

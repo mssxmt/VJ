@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { dispatch } from './commands'
 import { createManualClock, createTransport, transport } from './transport'
 import { useParamStore, resetParams } from './store'
+import { useMacroStore } from './macros'
+import { usePerformanceStore } from '../performance/store'
 import { createSceneStore, currentProject, useSceneStore } from '../scenes/store'
 import type { SceneRepository, WorkspaceDocument } from '../scenes/types'
 
@@ -90,5 +92,42 @@ describe('command dispatch', () => {
     } finally {
       vi.restoreAllMocks()
     }
+  })
+})
+
+describe('slot and bank commands', () => {
+  it('slot.launch resolves pads through the setlist; empty pads are noops', async () => {
+    const { store } = await readyStore()
+    const first = currentProject(useSceneStore.getState().workspace!).scenes[0]
+    await store.getState().duplicateScene(first.id)
+    const second = currentProject(store.getState().workspace!).scenes[1]
+    const ws = store.getState().workspace!
+    useSceneStore.setState({
+      workspace: {
+        ...ws,
+        setlist: { banks: (() => { const b = Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null)); b[2][4] = second.id; return b })() },
+      },
+    })
+    const empty = dispatch({ type: 'slot.launch', bank: 0, slot: 0 }, 'midi')
+    expect(empty.status).toBe('noop')
+    const hit = dispatch({ type: 'slot.launch', bank: 2, slot: 4 }, 'midi')
+    expect(hit.status).toBe('accepted')
+    expect(usePerformanceStore.getState().pending?.scene.id).toBe(second.id)
+  })
+
+  it('bank.next/previous wrap within 16 banks', () => {
+    const perf = usePerformanceStore.getState()
+    perf.setBank(0)
+    dispatch({ type: 'bank.previous' }, 'keyboard')
+    expect(usePerformanceStore.getState().currentBank).toBe(15)
+    dispatch({ type: 'bank.next' }, 'keyboard')
+    expect(usePerformanceStore.getState().currentBank).toBe(0)
+  })
+})
+
+describe('macro commands', () => {
+  it('macro.set moves live macro values', () => {
+    expect(dispatch({ type: 'macro.set', index: 3, value01: 0.9 }, 'midi').status).toBe('accepted')
+    expect(useMacroStore.getState().values[3]).toBeCloseTo(0.9, 5)
   })
 })

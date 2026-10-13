@@ -1,14 +1,14 @@
 import { SCENE_PARAMS } from '../control/params'
 import { DEFAULT_PALETTE, type MaterialPreset, type Palette } from '../visuals/types'
 import { normalizeLayerParams, type SecondaryLayerKind } from '../visuals/registry'
-import type { BackgroundConfig, LightingConfig, LockDomain, ProjectDocument, RandomizationPolicy, RecoveryDraft, SceneDocument, SecondaryLayer, WorkspaceDocument } from './types'
+import type { BackgroundConfig, LightingConfig, LockDomain, MacroBinding, MacroDefinition, ProjectDocument, RandomizationPolicy, RecoveryDraft, SceneDocument, SecondaryLayer, Setlist, WorkspaceDocument } from './types'
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024
 
 const SCENE_KEYS: Record<string, true> = {
   id: true, revision: true, name: true, tags: true, favorite: true,
   generatorVersion: true, values: true, layers: true, background: true,
-  palette: true, lighting: true, randomization: true,
+  palette: true, lighting: true, randomization: true, macros: true,
 }
 const LOCK_DOMAINS: Record<string, true> = {
   object: true, motion: true, palette: true, background: true,
@@ -19,7 +19,7 @@ const PROJECT_KEYS: Record<string, true> = {
   activeSceneId: true, createdAt: true, updatedAt: true,
 }
 const WORKSPACE_KEYS: Record<string, true> = {
-  version: true, projects: true, activeProjectId: true, selectedSceneId: true, recovery: true,
+  version: true, projects: true, activeProjectId: true, selectedSceneId: true, recovery: true, setlist: true,
 }
 const RECOVERY_KEYS: Record<string, true> = { projectId: true, scene: true }
 const PARAM_KEYS: Record<string, true> = Object.fromEntries(SCENE_PARAMS.map((param) => [param.id, true]))
@@ -27,6 +27,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
 const LAYER_KINDS: Record<string, true> = { primitives: true, swarm: true, ribbons: true }
 const MATERIAL_PRESETS: Record<string, true> = { chrome: true, matte: true, emissive: true, wire: true }
+const MACRO_NAMES = ['Energy', 'Motion', 'Density', 'Color', 'Space', 'Texture', 'FX', 'Mutation'] as const
+
 const DEFAULT_LOOK = {
   layers: [] as SecondaryLayer[],
   background: { colors: ['#000000', '#101418'] } as BackgroundConfig,
@@ -36,7 +38,13 @@ const DEFAULT_LOOK = {
     fillIntensity: 1, ambient: 0.4, envIntensity: 0.45,
   } as LightingConfig,
   randomization: { lockedDomains: [], intensity: 0.5 } as RandomizationPolicy,
+  macros: Array.from({ length: 8 }, (_, i) => ({
+    name: MACRO_NAMES[i], bindings: [],
+  })) as MacroDefinition[],
 }
+
+const DEFAULT_SETLIST: Setlist = { banks: Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null)) }
+
 
 function hexColor(value: unknown, label: string): string {
   if (typeof value !== 'string' || !HEX_COLOR.test(value)) throw new Error(`${label} must be a #rrggbb hex color`)
@@ -119,6 +127,44 @@ function parseLighting(value: unknown): LightingConfig {
   }
 }
 
+
+function parseMacroBinding(value: unknown, sceneIndex: string): MacroBinding {
+  const input = object(value, { paramId: true, min: true, max: true, invert: true }, `Scene macros${sceneIndex}.binding`)
+  if (typeof input.paramId !== 'string') throw new Error('Macro binding paramId must be a string')
+  const def = SCENE_PARAMS.find((p) => p.id === input.paramId)
+  if (!def || def.scope === 'global' || def.kind === 'toggle') {
+    throw new Error(`Macro binding target must be a continuous, non-global param: ${String(input.paramId)}`)
+  }
+  const min = num0to20(input.min, 'Macro binding min')
+  const max = num0to20(input.max, 'Macro binding max')
+  if (max < min) throw new Error('Macro binding max must be >= min')
+  if (typeof input.invert !== 'boolean') throw new Error('Macro binding invert must be a boolean')
+  return { paramId: input.paramId, min, max, invert: input.invert }
+}
+
+function parseMacros(value: unknown): MacroDefinition[] {
+  const raw = array(value, 8, 8, 'Scene macros')
+  return raw.map((entry, index) => {
+    const input = object(entry, { name: true, bindings: true }, `Scene macros[${index}]`)
+    if (typeof input.name !== 'string' || input.name.length > 40) throw new Error('Macro names must be at most 40 characters')
+    return {
+      name: input.name,
+      bindings: array(input.bindings, 0, 16, `Scene macros[${index}].bindings`).map((b) => parseMacroBinding(b, `[${index}]`)),
+    }
+  })
+}
+
+function parseSetlist(value: unknown): Setlist {
+  const input = object(value, { banks: true }, 'Workspace setlist')
+  const banks = array(input.banks, 16, 16, 'Setlist banks').map((bank, bi) =>
+    array(bank, 16, 16, `Setlist banks[${bi}]`).map((slot) => {
+      if (slot === null) return null
+      if (typeof slot !== 'string' || !UUID.test(slot)) throw new Error(`Setlist banks[${bi}] slots must be scene UUIDs or null`)
+      return slot
+    }),
+  )
+  return { banks }
+}
 
 function parseRandomization(value: unknown): RandomizationPolicy {
   const input = object(value, { lockedDomains: true, intensity: true }, 'Scene randomization')
@@ -254,6 +300,7 @@ function scene(value: unknown, allowBlankName: boolean): SceneDocument {
     palette: parsePalette(input.palette),
     lighting: parseLighting(input.lighting),
     randomization: parseRandomization(input.randomization),
+    macros: parseMacros(input.macros),
   }
 }
 
@@ -293,7 +340,8 @@ export function parseProject(value: unknown): ProjectDocument {
 }
 
 export function parseWorkspace(value: unknown): WorkspaceDocument {
-  const input = object(value, WORKSPACE_KEYS, 'Workspace')
+  const upgraded = { setlist: DEFAULT_SETLIST, ...(value as object) }
+  const input = object(upgraded, WORKSPACE_KEYS, 'Workspace')
   if (input.version !== 1) throw new Error('Unsupported workspace version')
   const projects = array(input.projects, 1, 50, 'Workspace projects').map(parseProject)
   uniqueIds(projects, 'Workspace projects')
@@ -315,5 +363,13 @@ export function parseWorkspace(value: unknown): WorkspaceDocument {
     }
     recovery = { projectId, scene: recoveryScene }
   }
-  return { version: 1, projects, activeProjectId, selectedSceneId, recovery }
+  const setlist = parseSetlist(input.setlist)
+  // Every slot must reference a scene that exists in some project.
+  const known = new Set(projects.flatMap((p) => p.scenes.map((s) => s.id)))
+  for (const bank of setlist.banks) {
+    for (const slot of bank) {
+      if (slot !== null && !known.has(slot)) throw new Error('Setlist slot references an unknown scene')
+    }
+  }
+  return { version: 1, projects, activeProjectId, selectedSceneId, recovery, setlist }
 }

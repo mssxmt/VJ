@@ -64,6 +64,12 @@ export class DeckPipeline {
     this.composer.addPass(new EffectPass(camera, this.bloom, this.fisheye, agx))
     this.composer.addPass(new EffectPass(camera, this.chroma))
     this.composer.addPass(new EffectPass(camera, this.hud, this.glitch, this.scan, this.grain))
+    // Keep every pass in buffers: the ProgramRenderer compositor owns the
+    // screen. postprocessing auto-enables renderToScreen on the LAST pass,
+    // which would draw the deck straight to screen and leave outputBuffer
+    // empty for the compositor (black frame).
+    this.composer.autoRenderToScreen = false
+    for (const pass of this.composer.passes) pass.renderToScreen = false
   }
 
   /** Result texture (tonemapped linear HalfFloat) for the compositor. */
