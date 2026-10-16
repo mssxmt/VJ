@@ -7,6 +7,7 @@ import { transport, type Quantize } from './transport'
 import { useMacroStore } from './macros'
 import { useSceneStore, currentProject } from '../scenes/store'
 import { usePerformanceStore } from '../performance/store'
+import { noteManualLaunch } from '../performance/director'
 import type { RandomizeMode } from '../scenes/randomize'
 
 export type CommandSource = 'ui' | 'keyboard' | 'midi' | 'auto'
@@ -38,6 +39,10 @@ function findSceneById(sceneId: string) {
   if (state.status !== 'ready' || !state.workspace) return null
   const project = currentProject(state.workspace)
   return project.scenes.find((scene) => scene.id === sceneId) ?? null
+}
+
+const LAUNCH_COMMANDS: Record<string, true> = {
+  'scene.launch': true, 'slot.launch': true, 'scene.next': true, 'scene.previous': true,
 }
 
 function launchSceneDoc(sceneId: string, quantize: Quantize): CommandResult {
@@ -140,7 +145,10 @@ const QUANTIZABLE: Record<string, true> = {
 
 /** Dispatch one command. Quantized scene commands return 'pending' and fire
  *  via transport.update() at their boundary. */
-export function dispatch(command: Command, _source: CommandSource = 'ui'): CommandResult {
+export function dispatch(command: Command, source: CommandSource = 'ui'): CommandResult {
+  // A performer's launch always outranks the Director: pause it (explicit
+  // Resume re-enables). The Director's own launches arrive as 'auto'.
+  if (LAUNCH_COMMANDS[command.type] === true && source !== 'auto') noteManualLaunch()
   const quantize = (command as { quantize?: Quantize }).quantize ?? 'off'
   if (QUANTIZABLE[command.type] === true && quantize !== 'off') {
     // Validate now so a bad target rejects immediately, not at the boundary.

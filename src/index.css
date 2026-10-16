@@ -119,3 +119,5 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .binding-message { color: #8ddd9f; min-width: 110px; }
 .binding-target { flex: 1; color: #ddd; }
 .binding-mode { color: #a3b3c4; }
+.automation-panel { margin: 5px 0; }
+.automation-panel summary { cursor: pointer; }

@@ -80,11 +80,17 @@ const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'mo
   { id: 'background.speed', label: 'BG Speed', group: 'background', min: 0, max: 2, default: 0.4 },
   { id: 'background.depth', label: 'BG Depth', group: 'background', min: 0, max: 1, default: 0.5 },
   { id: 'background.scale', label: 'BG Scale', group: 'background', min: 0.1, max: 4, default: 1 },
-  // auto
-  { id: 'auto.master', label: 'AUTO', group: 'auto', min: 0, max: 1, default: 0, toggle: true },
+  // auto (motion assist routes)
+  { id: 'auto.master', label: 'Motion', group: 'auto', min: 0, max: 1, default: 0, toggle: true },
   { id: 'auto.machine', label: 'Auto Machine', group: 'auto', min: 0, max: 1, default: 1, toggle: true },
   { id: 'auto.effects', label: 'Auto Effects', group: 'auto', min: 0, max: 1, default: 1, toggle: true },
   { id: 'auto.camera', label: 'Auto Camera', group: 'auto', min: 0, max: 1, default: 1, toggle: true },
+  // variation assist (structural, bar-quantized)
+  { id: 'auto.variation', label: 'Variation', group: 'auto', min: 0, max: 1, default: 0, toggle: true },
+  { id: 'auto.variationBars', label: 'Var Bars', group: 'auto', min: 1, max: 32, default: 8, step: 1 },
+  // auto director (scene progression)
+  { id: 'auto.director', label: 'Director', group: 'auto', min: 0, max: 1, default: 0, toggle: true },
+  { id: 'auto.directorBars', label: 'Dwell Bars', group: 'auto', min: 1, max: 64, default: 16, step: 1 },
 ]
 
 const STRUCTURAL_IDS: Record<string, true> = {
@@ -94,8 +100,10 @@ const STRUCTURAL_IDS: Record<string, true> = {
 
 export const PARAMS: readonly ParamDef[] = definitions.map((def) => {
   // Input configuration and momentary performance controls never belong to a scene.
-  const global = def.group === 'audio' || def.id === 'hud.recBurnIn'
-    || def.id === 'auto.master' || def.id === 'punch.trigger'
+  // Automation + input + recording config are performance state: a scene
+  // commit (applySceneValues) must never switch your assists off.
+  const global = def.group === 'audio' || def.group === 'auto'
+    || def.id === 'hud.recBurnIn' || def.id === 'punch.trigger'
   const scope = global ? 'global' : def.group === 'machine' ? 'layer' : 'scene'
   const kind = def.toggle ? 'toggle' : def.step === 1 ? 'integer' : 'continuous'
   const structural = STRUCTURAL_IDS[def.id] === true

@@ -1,4 +1,6 @@
-import { SCENE_PARAMS } from '../control/params'
+import { PARAMS, SCENE_PARAMS } from '../control/params'
+
+const PARAMS_BY_ID = new Map(PARAMS.map((param) => [param.id, param]))
 import { DEFAULT_PALETTE, type MaterialPreset, type Palette } from '../visuals/types'
 import { normalizeLayerParams, type SecondaryLayerKind } from '../visuals/registry'
 import type { BackgroundConfig, LightingConfig, LockDomain, MacroBinding, MacroDefinition, ProjectDocument, RandomizationPolicy, RecoveryDraft, SceneDocument, SecondaryLayer, Setlist, WorkspaceDocument } from './types'
@@ -293,7 +295,13 @@ function scene(value: unknown, allowBlankName: boolean): SceneDocument {
     generatorVersion: 1,
     values: validateSceneValues({
       ...Object.fromEntries(SCENE_PARAMS.map((param) => [param.id, param.default])),
-      ...(input.values as Record<string, unknown>),
+      // Scenes saved before an automation param became global still carry
+      // the key; drop it (global params are performance state, not scene data).
+      ...Object.fromEntries(
+        Object.entries(input.values as Record<string, unknown>).filter(
+          ([paramId]) => PARAMS_BY_ID.get(paramId)?.scope !== 'global',
+        ),
+      ),
     }),
     layers: array(input.layers, 0, 2, 'Scene layers').map(parseSecondaryLayer),
     background: parseBackground(input.background),

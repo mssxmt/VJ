@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useParamStore, modulation, effectiveValue, resetParams, applySceneValues, captureSceneValues } from './store'
+import { useHoldStore } from './holds'
 
 describe('param store', () => {
   beforeEach(() => {
@@ -32,6 +33,8 @@ describe('param store', () => {
   })
   it('effectiveValue = base + modulation, clamped to range', () => {
     useParamStore.getState().setParam('effects.glitch', 0.5)
+    // setParam grabs a manual hold — release it so the modulation applies.
+    useHoldStore.getState().release()
     modulation.set('effects.glitch', 0.3)
     expect(effectiveValue('effects.glitch')).toBeCloseTo(0.8)
     modulation.set('effects.glitch', 5)

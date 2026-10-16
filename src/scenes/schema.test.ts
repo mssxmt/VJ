@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { PARAMS, SCENE_PARAMS } from '../control/params'
+import { PARAMS, SCENE_PARAMS, findParam } from '../control/params'
+
+const PARAMS_MODULE = { SCENE_PARAMS, findParam }
 import { createProject, createScene, createWorkspace } from './defaults'
 import { parseProject, parseScene, parseWorkspace, validateSceneValues } from './schema'
 
@@ -168,3 +170,25 @@ function createWorkspaceForTest() {
     recovery: null,
   }
 }
+
+describe('global-scope automation params', () => {
+  it('scene commits never carry automation state (global scope)', () => {
+    const { SCENE_PARAMS, findParam } = PARAMS_MODULE
+    for (const id of ['auto.master', 'auto.variation', 'auto.director', 'auto.directorBars', 'audio.gain', 'punch.trigger']) {
+      expect(SCENE_PARAMS.some((p) => p.id === id)).toBe(false)
+      expect(findParam(id)?.scope).toBe('global')
+    }
+  })
+
+  it('old saves carrying auto.* keys load with those keys dropped', () => {
+    const workspace = createWorkspaceForTest()
+    const legacy = JSON.parse(JSON.stringify(workspace)) as typeof workspace
+    const project = legacy.projects[0] as unknown as { scenes: { values: Record<string, unknown> }[] }
+    project.scenes[0].values['auto.master'] = 1
+    project.scenes[0].values['auto.director'] = 1
+    const reloaded = parseWorkspace(legacy)
+    const values = reloaded.projects[0].scenes[0].values as Record<string, number>
+    expect(Object.hasOwn(values, 'auto.master')).toBe(false)
+    expect(Object.hasOwn(values, 'auto.director')).toBe(false)
+  })
+})

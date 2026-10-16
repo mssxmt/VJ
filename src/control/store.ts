@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { PARAMS, SCENE_PARAMS, getParam, normalizeParamValue } from './params'
 import { macroOffsets } from './macros'
+import { holdReentry, holdValue, useHoldStore } from './holds'
 
 interface ParamState {
   values: Record<string, number>
@@ -18,6 +19,9 @@ export const useParamStore = create<ParamState>((set) => ({
   setParam: (id, value) => {
     const p = getParam(id)
     const v = normalizeParamValue(p, value)
+    // Every direct write is a performer grab: the param leaves the automated
+    // stream (hold) so AUTO cannot fight the hand (plan 6.4).
+    useHoldStore.getState().grab(id, v)
     set((s) => s.values[id] === v ? s : ({ values: { ...s.values, [id]: v } }))
   },
 }))
@@ -28,10 +32,18 @@ export const modulation = new Map<string, number>()
 /** Base + modulation, clamped to the param's range. Safe to call in useFrame. */
 export function effectiveValue(id: string): number {
   const p = getParam(id)
+  const now = performance.now()
+  const mode = useHoldStore.getState().mode
+  const held = holdValue(id, now, mode)
+  if (held !== null && mode === 'latch') return Math.min(p.max, Math.max(p.min, held))
   const base = useParamStore.getState().values[id] ?? p.default
   const macro = macroOffsets.get(id) ?? 0
   const mod = modulation.get(id) ?? 0
-  return Math.min(p.max, Math.max(p.min, base + macro + mod))
+  const automated = Math.min(p.max, Math.max(p.min, base + macro + mod))
+  if (held === null) return automated
+  // Timed hold in reentry: blend from the held value back to automated.
+  const t = holdReentry(id, now)
+  return held + (automated - held) * t
 }
 
 export function captureSceneValues(): Record<string, number> {
@@ -48,6 +60,8 @@ export function applySceneValues(values: Record<string, number>): void {
     }
   }
   modulation.clear()
+  // A new scene re-anchors every param — stale holds must not leak into it.
+  useHoldStore.getState().clear()
   useParamStore.setState((state) => ({
     values: { ...state.values, ...values },
     sceneEpoch: state.sceneEpoch + 1,

@@ -13,6 +13,7 @@ import { PerformancePanel } from './PerformancePanel'
 import { SceneGrid } from './SceneGrid'
 import { MacroControls } from './MacroControls'
 import { MidiMappingEditor } from './MidiMappingEditor'
+import { AutomationEditor } from './AutomationEditor'
 
 const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud', 'background']
 
@@ -201,6 +202,7 @@ export function Panel() {
       <SceneGrid />
       <MacroControls />
       <MidiMappingEditor />
+      <AutomationEditor />
       <SceneLibrary />
       <WorldEditor />
       <VariationTray />
