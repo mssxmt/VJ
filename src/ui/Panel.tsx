@@ -14,6 +14,7 @@ import { SceneGrid } from './SceneGrid'
 import { MacroControls } from './MacroControls'
 import { MidiMappingEditor } from './MidiMappingEditor'
 import { AutomationEditor } from './AutomationEditor'
+import { AssetBrowser } from './AssetBrowser'
 
 const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud', 'background']
 
@@ -205,6 +206,7 @@ export function Panel() {
       <AutomationEditor />
       <SceneLibrary />
       <WorldEditor />
+      <AssetBrowser />
       <VariationTray />
       <div className="tabs">
         {GROUPS.map((g) => (

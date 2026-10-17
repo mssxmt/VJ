@@ -4,6 +4,7 @@ import { applySceneValues, captureSceneValues } from '../control/store'
 import { applySceneLook, sameLook } from './look'
 import { createScene as newScene, createWorkspace } from './defaults'
 import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
+import { exportProjectArchive, importProjectArchive } from '../assets/archive'
 import { AllDomainsLockedError, generateCandidates, randomizeScene, type RandomizeMode, type SceneCandidate } from './randomize'
 import { MAX_IMPORT_BYTES, parseProject, parseScene, parseWorkspace } from './schema'
 import { sceneRepository } from './repository'
@@ -59,6 +60,8 @@ interface SceneState {
   restoreRecovery: () => void
   discardRecovery: () => void
   exportProject: () => string
+  exportArchive: () => Promise<{ filename: string; blob: Blob }>
+  importArchive: (buffer: ArrayBuffer, discard?: boolean) => Promise<void>
   importProject: (json: string, discard?: boolean) => Promise<void>
   clearError: () => void
   flushRecovery: () => Promise<void>
@@ -262,7 +265,7 @@ export function createSceneStore(
           ...state.draft,
           ...(patch.palette ? { palette: { ...patch.palette } } : {}),
           ...(patch.lighting ? { lighting: { ...patch.lighting } } : {}),
-          ...(patch.background ? { background: { colors: [...patch.background.colors] as [string, string] } } : {}),
+          ...(patch.background ? { background: { colors: [...patch.background.colors] as [string, string], assetId: patch.background.assetId } } : {}),
           ...(patch.layers ? { layers: patch.layers.map((layer) => ({ ...layer, params: { ...layer.params } })) } : {}),
         }
         // Validate early so an invalid look never enters undo history.
@@ -527,6 +530,34 @@ export function createSceneStore(
       exportProject: () => {
         const state = ready()
         return JSON.stringify(parseProject(currentProject(state.workspace)), null, 2)
+      },
+
+      exportArchive: async () => {
+        const state = ready()
+        return exportProjectArchive(parseProject(currentProject(state.workspace)))
+      },
+
+      importArchive: async (buffer, discard = false) => {
+        try {
+          const state = idle()
+          allowDiscard(discard)
+          const { project } = await importProjectArchive(buffer)
+          const withNewId = { ...project, id: crypto.randomUUID() }
+          const next = parseWorkspace({
+            ...state.workspace,
+            projects: [...state.workspace.projects, withNewId],
+            activeProjectId: withNewId.id,
+            selectedSceneId: withNewId.activeSceneId,
+            recovery: null,
+          })
+          await persistChange(next, () => {
+            const draft = sceneIn(withNewId, withNewId.activeSceneId)
+            live.apply(draft.values)
+            applySceneLook(draft)
+            clearGrouping()
+            set({ workspace: next, draft, dirty: false, past: [], future: [], deletedScene: null, previewing: false })
+          })
+        } catch (error) { fail(error) }
       },
       importProject: async (json, discard = false) => {
         try {

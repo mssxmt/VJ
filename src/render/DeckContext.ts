@@ -19,6 +19,7 @@ export interface LookSnapshot {
   palette: Palette
   lighting: LightingConfig
   bgColors: [string, string]
+  bgAssetId: string | null
   layers: SceneDocument['layers']
 }
 
@@ -90,7 +91,7 @@ export function createLiveDeckRuntime(): DeckRuntime {
     },
     look() {
       const look = useLookStore.getState()
-      return { palette: look.palette, lighting: look.lighting, bgColors: look.bgColors, layers: look.layers }
+      return { palette: look.palette, lighting: look.lighting, bgColors: look.bgColors, bgAssetId: look.bgAssetId, layers: look.layers }
     },
     onLookChange(cb) {
       return useLookStore.subscribe(cb)
@@ -118,6 +119,7 @@ export function createSnapshotDeckRuntime(): DeckRuntime {
     palette: { main: '#464b52', accent: '#33373d', emission: '#cfe8ff' },
     lighting: { keyColor: '#ffffff', keyIntensity: 3.5, fillColor: '#ffffff', fillIntensity: 1, ambient: 0.4, envIntensity: 0.45 },
     bgColors: ['#000000', '#101418'],
+    bgAssetId: null,
     layers: [],
   }
   let version = 0
@@ -156,7 +158,7 @@ export function createSnapshotDeckRuntime(): DeckRuntime {
     /** Load a scene onto this deck (performance store only). */
     __load(scene: SceneDocument) {
       base = { ...scene.values }
-      look = { palette: { ...scene.palette }, lighting: { ...scene.lighting }, bgColors: [...scene.background.colors] as [string, string], layers: scene.layers.map((l) => ({ ...l, params: { ...l.params } })) }
+      look = { palette: { ...scene.palette }, lighting: { ...scene.lighting }, bgColors: [...scene.background.colors] as [string, string], bgAssetId: scene.background.assetId, layers: scene.layers.map((l) => ({ ...l, params: { ...l.params } })) }
       version++
       epoch++
       for (const cb of valueListeners) cb()

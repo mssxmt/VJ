@@ -29,6 +29,8 @@ export interface BackgroundConfig {
   /** [primary, secondary] hex colors. Kind + numeric params live in the
    *  param registry (background.*) so they stay MIDI-mappable. */
   colors: [string, string]
+  /** Referenced asset for image (kind 6) / video (kind 7) backgrounds. */
+  assetId: string | null
 }
 
 export interface LightingConfig {

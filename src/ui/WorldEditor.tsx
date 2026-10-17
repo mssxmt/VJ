@@ -150,8 +150,8 @@ export function WorldEditor() {
           {colorInput('Main', draft.palette.main, (main) => setDraftLook({ palette: { ...draft.palette, main } }), disabled)}
           {colorInput('Accent', draft.palette.accent, (accent) => setDraftLook({ palette: { ...draft.palette, accent } }), disabled)}
           {colorInput('Glow', draft.palette.emission, (emission) => setDraftLook({ palette: { ...draft.palette, emission } }), disabled)}
-          {colorInput('BG 1', draft.background.colors[0], (c0) => setDraftLook({ background: { colors: [c0, draft.background.colors[1]] } }), disabled)}
-          {colorInput('BG 2', draft.background.colors[1], (c1) => setDraftLook({ background: { colors: [draft.background.colors[0], c1] } }), disabled)}
+          {colorInput('BG 1', draft.background.colors[0], (c0) => setDraftLook({ background: { ...draft.background, colors: [c0, draft.background.colors[1]] } }), disabled)}
+          {colorInput('BG 2', draft.background.colors[1], (c1) => setDraftLook({ background: { ...draft.background, colors: [draft.background.colors[0], c1] } }), disabled)}
         </div>
         <div className="scene-actions">
           {numberInput('Key', draft.lighting.keyIntensity, 0.1, (keyIntensity) => setDraftLook({ lighting: { ...draft.lighting, keyIntensity } }), disabled)}

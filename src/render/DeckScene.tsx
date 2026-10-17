@@ -26,7 +26,7 @@ import { useDeck } from './DeckContext'
 const LAYER_COMPONENTS = { primitives: Primitives, swarm: Swarm, ribbons: Ribbons } as const
 
 function lookKey(look: LookSnapshot): string {
-  return `${look.palette.main}|${look.lighting.keyIntensity}|${look.bgColors[0]}|${look.layers.map((l) => `${l.id}:${l.kind}`).join(',')}`
+  return `${look.palette.main}|${look.lighting.keyIntensity}|${look.bgColors[0]}|${look.bgAssetId ?? ''}|${look.layers.map((l) => `${l.id}:${l.kind}`).join(',')}`
 }
 
 function DeckBackground() {
@@ -40,7 +40,7 @@ function DeckBackground() {
     depth: deck.read('background.depth'),
     scale: deck.read('background.scale'),
   }
-  return <Background kind={kind} params={params} colors={look.bgColors} />
+  return <Background kind={kind} params={params} colors={look.bgColors} assetId={look.bgAssetId} />
 }
 
 function DeckLights() {

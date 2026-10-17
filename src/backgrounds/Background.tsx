@@ -10,6 +10,7 @@ import { Grid } from './Grid'
 import { Tunnel } from './Tunnel'
 import { NoiseField } from './NoiseField'
 import { Starfield } from './Starfield'
+import { MediaBackground } from './MediaBackground'
 
 export type { BackgroundProps } from './types'
 
@@ -29,6 +30,9 @@ export function Background(props: BackgroundProps) {
       return <NoiseField {...kindProps} />
     case 'starfield':
       return <Starfield {...kindProps} />
+    case 'image':
+    case 'video':
+      return <MediaBackground {...kindProps} assetId={props.assetId} kind={props.kind} />
     default:
       // Unreachable while BackgroundKind stays a closed union.
       return null

@@ -186,7 +186,7 @@ function randomizeLook(
   const intensity = scene.randomization.intensity
   const palette = { ...scene.palette }
   const lighting = { ...scene.lighting }
-  const background = { colors: [...scene.background.colors] as [string, string] }
+  const background = { colors: [...scene.background.colors] as [string, string], assetId: scene.background.assetId }
   // Variation preserves the world look by definition: palette, lighting and
   // background colors only move in remix / new-world.
   if (mode === 'variation') return { palette, lighting, background }

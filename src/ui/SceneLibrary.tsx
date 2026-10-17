@@ -74,6 +74,24 @@ export function SceneLibrary() {
     }
   }
 
+  const exportZip = async () => {
+    if (state.dirty && !window.confirm('Archive export includes saved scenes + referenced media. Export anyway?')) return
+    setFileError(null)
+    try {
+      const { filename, blob } = await state.exportArchive()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.append(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+    } catch (error) {
+      setFileError(`Archive failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   return (
     <section className="scene-library" aria-label="Scene library" aria-busy={state.busy || readingFile}>
       <div className="scene-toolbar">
@@ -93,7 +111,8 @@ export function SceneLibrary() {
         </label>
         <button disabled={unavailable} onClick={() => importInput.current?.click()}>Import</button>
         <button disabled={unavailable || !project} onClick={exportFile}>Export</button>
-        <input ref={importInput} type="file" accept=".json,application/json" hidden aria-label="Import project JSON" onChange={importFile} />
+        <button disabled={unavailable || !project} onClick={() => void exportZip()}>Zip</button>
+        <input ref={importInput} type="file" accept=".json,application/json,.zip,application/zip" hidden aria-label="Import project JSON" onChange={importFile} />
       </div>
       {state.status === 'loading' && <div role="status">Loading saved scenes… Live controls remain available.</div>}
       {state.status === 'error' && <button disabled={state.busy} onClick={() => void state.initialize()}>Retry library</button>}

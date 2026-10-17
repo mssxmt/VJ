@@ -1,8 +1,8 @@
 // Background contracts shared by the background renderers and the registry.
-export type BackgroundKind = 'solid' | 'gradient' | 'grid' | 'tunnel' | 'noiseField' | 'starfield'
+export type BackgroundKind = 'solid' | 'gradient' | 'grid' | 'tunnel' | 'noiseField' | 'starfield' | 'image' | 'video'
 
 export const BACKGROUND_KINDS: readonly BackgroundKind[] = [
-  'solid', 'gradient', 'grid', 'tunnel', 'noiseField', 'starfield',
+  'solid', 'gradient', 'grid', 'tunnel', 'noiseField', 'starfield', 'image', 'video',
 ]
 
 export interface BackgroundParamDef {
@@ -26,4 +26,6 @@ export interface BackgroundProps {
   params: Record<string, number>
   /** Two doc-level colors: [primary, secondary]. */
   colors: [string, string]
+  /** Asset id for image/video kinds (resolved by MediaBackground). */
+  assetId: string | null
 }

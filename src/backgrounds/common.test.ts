@@ -4,7 +4,7 @@ import { audioBoost, resolveKindProps } from './common'
 
 describe('resolveKindProps', () => {
   it('fills every registry default when params is empty', () => {
-    const p = resolveKindProps({ kind: 'grid', params: {}, colors: ['#111111', '#222222'] })
+    const p = resolveKindProps({ kind: 'grid', params: {}, colors: ['#111111', '#222222'], assetId: null })
     expect(p.density).toBe(0.5)
     expect(p.speed).toBe(0.4)
     expect(p.depth).toBe(0.5)
@@ -16,7 +16,7 @@ describe('resolveKindProps', () => {
     const p = resolveKindProps({
       kind: 'tunnel',
       params: { density: 1, speed: 2, depth: 0, scale: 4 },
-      colors: ['#000000', '#ffffff'],
+      colors: ['#000000', '#ffffff'], assetId: null,
     })
     expect(p.density).toBe(1)
     expect(p.speed).toBe(2)
@@ -28,7 +28,7 @@ describe('resolveKindProps', () => {
     const p = resolveKindProps({
       kind: 'starfield',
       params: { speed: 1.5 },
-      colors: ['#0a0a0a', '#f0f0f0'],
+      colors: ['#0a0a0a', '#f0f0f0'], assetId: null,
     })
     expect(p.speed).toBe(1.5)
     expect(p.density).toBe(0.5)

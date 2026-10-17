@@ -4,6 +4,8 @@ import type { SceneRepository } from './types'
 const DATABASE = 'vj-scenes'
 const STORE = 'workspace'
 const KEY = 'current'
+/** Must match src/assets/repository.ts — one database, one schema version. */
+const DB_VERSION = 2
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -11,7 +13,7 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB is unavailable; scene changes cannot be saved'))
       return
     }
-    const request = indexedDB.open(DATABASE, 1)
+    const request = indexedDB.open(DATABASE, DB_VERSION)
     let blocked = false
     request.onblocked = () => {
       blocked = true
@@ -23,7 +25,11 @@ function openDatabase(): Promise<IDBDatabase> {
         request.transaction?.abort()
         return
       }
+      // v1: scene workspace. v2: media assets (owned by the asset repository).
       request.result.createObjectStore(STORE)
+      if (!request.result.objectStoreNames.contains('assets')) {
+        request.result.createObjectStore('assets')
+      }
     }
     request.onsuccess = () => {
       const database = request.result

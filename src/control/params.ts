@@ -75,7 +75,7 @@ const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'mo
   { id: 'hud.targets', label: 'HUD Targets', group: 'hud', min: 0, max: MAX_TRACKED, default: 5, step: 1 },
   { id: 'hud.recBurnIn', label: 'REC Burn-in', group: 'hud', min: 0, max: 1, default: 1, toggle: true },
   // background (procedural kinds; numeric so MIDI/keys can live-switch)
-  { id: 'background.kind', label: 'BG Kind', group: 'background', min: 0, max: 5, default: 0, step: 1 },
+  { id: 'background.kind', label: 'BG Kind', group: 'background', min: 0, max: 7, default: 0, step: 1 },
   { id: 'background.density', label: 'BG Density', group: 'background', min: 0, max: 1, default: 0.5 },
   { id: 'background.speed', label: 'BG Speed', group: 'background', min: 0, max: 2, default: 0.4 },
   { id: 'background.depth', label: 'BG Depth', group: 'background', min: 0, max: 1, default: 0.5 },

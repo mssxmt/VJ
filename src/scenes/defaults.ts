@@ -4,7 +4,7 @@ import type { BackgroundConfig, LightingConfig, ProjectDocument, SceneDocument, 
 
 export const DEFAULT_MACRO_NAMES = ['Energy', 'Motion', 'Density', 'Color', 'Space', 'Texture', 'FX', 'Mutation'] as const
 
-export const DEFAULT_BACKGROUND: BackgroundConfig = { colors: ['#000000', '#101418'] }
+export const DEFAULT_BACKGROUND: BackgroundConfig = { colors: ['#000000', '#101418'], assetId: null }
 
 export const DEFAULT_LIGHTING: LightingConfig = {
   keyColor: '#ffffff', keyIntensity: 3.5, fillColor: '#ffffff',
@@ -24,7 +24,7 @@ export function createScene(name = 'Current Machine', values?: Record<string, nu
       values?.[param.id] ?? param.default,
     ])),
     layers: [],
-    background: { colors: [...DEFAULT_BACKGROUND.colors] as [string, string] },
+    background: { colors: [...DEFAULT_BACKGROUND.colors] as [string, string], assetId: null },
     palette: { ...DEFAULT_PALETTE },
     lighting: { ...DEFAULT_LIGHTING },
     randomization: { lockedDomains: [], intensity: 0.5 },

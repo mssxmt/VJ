@@ -14,6 +14,7 @@ interface LookState {
   palette: Palette
   lighting: LightingConfig
   bgColors: [string, string]
+  bgAssetId: string | null
   layers: SecondaryLayer[]
 }
 
@@ -21,6 +22,7 @@ export const useLookStore = create<LookState>(() => ({
   palette: { ...DEFAULT_PALETTE },
   lighting: { ...DEFAULT_LIGHTING },
   bgColors: [...DEFAULT_BACKGROUND.colors] as [string, string],
+  bgAssetId: null,
   layers: [],
 }))
 
@@ -30,17 +32,19 @@ export function applySceneLook(scene: SceneDocument): void {
   useLookStore.setState({
     palette: { ...scene.palette },
     lighting: { ...scene.lighting },
-    bgColors: { ...scene.background }.colors as [string, string],
+    bgColors: [...scene.background.colors] as [string, string],
+    bgAssetId: scene.background.assetId,
     layers: scene.layers.map((layer) => ({ ...layer, params: { ...layer.params } })),
   })
 }
 
 /** The look a scene WOULD produce — used by dirty comparison. */
-export function lookOf(scene: SceneDocument): Pick<LookState, 'palette' | 'lighting' | 'bgColors'> & { layers: SecondaryLayer[] } {
+export function lookOf(scene: SceneDocument): Pick<LookState, 'palette' | 'lighting' | 'bgColors' | 'bgAssetId'> & { layers: SecondaryLayer[] } {
   return {
     palette: scene.palette,
     lighting: scene.lighting,
     bgColors: scene.background.colors,
+    bgAssetId: scene.background.assetId,
     layers: scene.layers,
   }
 }

@@ -33,7 +33,7 @@ const MACRO_NAMES = ['Energy', 'Motion', 'Density', 'Color', 'Space', 'Texture',
 
 const DEFAULT_LOOK = {
   layers: [] as SecondaryLayer[],
-  background: { colors: ['#000000', '#101418'] } as BackgroundConfig,
+  background: { colors: ['#000000', '#101418'], assetId: null } as BackgroundConfig,
   palette: DEFAULT_PALETTE,
   lighting: {
     keyColor: '#ffffff', keyIntensity: 3.5, fillColor: '#ffffff',
@@ -185,10 +185,18 @@ function parseRandomization(value: unknown): RandomizationPolicy {
   return { lockedDomains: unique, intensity: input.intensity }
 }
 function parseBackground(value: unknown): BackgroundConfig {
-  const input = object(value, { colors: true }, 'Scene background')
+  const input = object(value, { colors: true, assetId: true }, 'Scene background')
   const colors = array(input.colors, 2, 2, 'Scene background colors')
+  let assetId: string | null = null
+  if (input.assetId !== null) {
+    if (typeof input.assetId !== 'string' || !UUID.test(input.assetId)) {
+      throw new Error('Scene background assetId must be a UUID or null')
+    }
+    assetId = input.assetId
+  }
   return {
     colors: [hexColor(colors[0], 'Background color 1'), hexColor(colors[1], 'Background color 2')],
+    assetId,
   }
 }
 
@@ -275,7 +283,14 @@ function scene(value: unknown, allowBlankName: boolean): SceneDocument {
   // Pre-fill look fields so older saved scenes (before layers/palette existed)
   // upgrade transparently; the object() guard still rejects unknown keys in
   // whatever the caller supplied.
-  const upgraded = { ...DEFAULT_LOOK, ...(value as object) }
+  const raw = value as { background?: { assetId?: unknown } }
+  // The value spread runs first so saved data wins; the background is then
+  // re-merged field-by-field (workspaces saved before assetId existed lack it).
+  const upgraded = {
+    ...DEFAULT_LOOK,
+    ...(value as object),
+    background: { ...DEFAULT_LOOK.background, ...(raw.background ?? {}) },
+  }
   const input = object(upgraded, SCENE_KEYS, 'Scene')
   if (input.generatorVersion !== 1) throw new Error('Unsupported scene generator version')
   if (typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision) || input.revision < 1) {
