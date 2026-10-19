@@ -18,7 +18,7 @@ const LOCK_DOMAINS: Record<string, true> = {
 }
 const PROJECT_KEYS: Record<string, true> = {
   format: true, schemaVersion: true, id: true, name: true, scenes: true,
-  activeSceneId: true, createdAt: true, updatedAt: true,
+  activeSceneId: true, createdAt: true, updatedAt: true, builtin: true,
 }
 const WORKSPACE_KEYS: Record<string, true> = {
   version: true, projects: true, activeProjectId: true, selectedSceneId: true, recovery: true, setlist: true,
@@ -340,7 +340,9 @@ function uniqueIds(values: readonly { id: string }[], label: string): void {
 }
 
 export function parseProject(value: unknown): ProjectDocument {
-  const input = object(value, PROJECT_KEYS, 'Project')
+  // builtin is optional; prefill undefined so the required-key guard passes
+  // while absence still serializes back out (the output only sets it for true).
+  const input = object({ builtin: undefined, ...(value as object) }, PROJECT_KEYS, 'Project')
   if (input.format !== 'vj-project') throw new Error('Not a VJ project')
   if (input.schemaVersion !== 1) throw new Error('Unsupported project schema version')
   const scenes = array(input.scenes, 1, 1000, 'Project scenes').map(parseScene)
@@ -350,6 +352,9 @@ export function parseProject(value: unknown): ProjectDocument {
   const createdAt = date(input.createdAt, 'Project creation date')
   const updatedAt = date(input.updatedAt, 'Project update date')
   if (Date.parse(updatedAt) < Date.parse(createdAt)) throw new Error('Project update date precedes its creation')
+  if (input.builtin !== false && input.builtin !== undefined && input.builtin !== true) {
+    throw new Error('Project builtin must be true when present')
+  }
   return {
     format: 'vj-project',
     schemaVersion: 1,
@@ -359,6 +364,7 @@ export function parseProject(value: unknown): ProjectDocument {
     activeSceneId,
     createdAt,
     updatedAt,
+    ...(input.builtin === true ? { builtin: true as const } : {}),
   }
 }
 

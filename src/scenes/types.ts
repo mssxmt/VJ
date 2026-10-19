@@ -71,6 +71,8 @@ export interface ProjectDocument {
   activeSceneId: string
   createdAt: string
   updatedAt: string
+  /** Built-in preset project: read-only — Save redirects to Duplicate. */
+  builtin?: true
 }
 
 export interface RecoveryDraft {

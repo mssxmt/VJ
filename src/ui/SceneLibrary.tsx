@@ -23,10 +23,14 @@ export function SceneLibrary() {
   const playing = project?.scenes.find((scene) => scene.id === project.activeSceneId)
   const unavailable = state.status !== 'ready' || state.busy || readingFile || !!state.pendingRecovery
   const search = query.trim().toLocaleLowerCase()
-  const scenes = project?.scenes.filter((scene) => (
+  const allMatches = project?.scenes.filter((scene) => (
     (!favoritesOnly || scene.favorite)
     && (!search || `${scene.name} ${scene.tags.join(' ')}`.toLocaleLowerCase().includes(search))
   )) ?? []
+  // DOM cap: with 1000 scenes every keystroke would build 1000 rows — slice
+  // the visible page and surface the full count instead.
+  const RENDER_CAP = 120
+  const scenes = allMatches.slice(0, RENDER_CAP)
 
   const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -160,7 +164,8 @@ export function SceneLibrary() {
                 <button disabled={unavailable} aria-label={`Play / Cut saved ${scene.name}`} title="Apply saved scene to Live; keep Draft edits" onClick={() => dispatch({ type: 'scene.launch', sceneId: scene.id }, 'ui')}>Cut</button>
               </li>
             ))}
-            {scenes.length === 0 && <li className="scene-empty">No matching scenes.</li>}
+            {allMatches.length > RENDER_CAP && <li className="scene-empty">…showing {RENDER_CAP} of {allMatches.length} — refine the search</li>}
+            {allMatches.length === 0 && <li className="scene-empty">No matching scenes.</li>}
           </ul>
           <div className="scene-actions">
             <button disabled={unavailable} onClick={() => { if (confirmDiscard()) void state.createScene(true) }}>New from live</button>

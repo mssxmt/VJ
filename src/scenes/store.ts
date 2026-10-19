@@ -5,6 +5,7 @@ import { applySceneLook, sameLook } from './look'
 import { createScene as newScene, createWorkspace } from './defaults'
 import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
 import { exportProjectArchive, importProjectArchive } from '../assets/archive'
+import { withPresets } from '../presets'
 import { AllDomainsLockedError, generateCandidates, randomizeScene, type RandomizeMode, type SceneCandidate } from './randomize'
 import { MAX_IMPORT_BYTES, parseProject, parseScene, parseWorkspace } from './schema'
 import { sceneRepository } from './repository'
@@ -212,7 +213,8 @@ export function createSceneStore(
               repository.load(),
               new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Scene storage timed out — retry')), 6000)),
             ])
-            const workspace = stored ? parseWorkspace(stored) : createWorkspace()
+            // The built-in 64-preset project rides every workspace (idempotent).
+            const workspace = withPresets(stored ? parseWorkspace(stored) : createWorkspace())
             if (!stored) await queueSave(workspace)
             const project = currentProject(workspace)
             const draft = sceneIn(project, workspace.selectedSceneId)
@@ -416,8 +418,11 @@ export function createSceneStore(
       save: async () => {
         try {
           const state = idle()
-          const draftAtStart = state.draft
           const project = currentProject(state.workspace)
+          if (project.builtin === true) {
+            throw new Error('Presets are read-only — use "Duplicate saved" to edit your own copy')
+          }
+          const draftAtStart = state.draft
           const saved = parseScene({ ...draftAtStart, name: draftAtStart.name.trim(), revision: sceneIn(project, draftAtStart.id).revision + 1 })
           const nextProject = { ...project, scenes: project.scenes.map((scene) => scene.id === saved.id ? saved : scene), updatedAt: new Date().toISOString() }
           const next = { ...replaceProject(state.workspace, nextProject), recovery: null }
@@ -543,13 +548,13 @@ export function createSceneStore(
           allowDiscard(discard)
           const { project } = await importProjectArchive(buffer)
           const withNewId = { ...project, id: crypto.randomUUID() }
-          const next = parseWorkspace({
+          const next = parseWorkspace(withPresets({
             ...state.workspace,
             projects: [...state.workspace.projects, withNewId],
             activeProjectId: withNewId.id,
             selectedSceneId: withNewId.activeSceneId,
             recovery: null,
-          })
+          }))
           await persistChange(next, () => {
             const draft = sceneIn(withNewId, withNewId.activeSceneId)
             live.apply(draft.values)

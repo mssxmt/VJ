@@ -215,8 +215,10 @@ describe('scene editing and persistence', () => {
     expect(repository.saved).toEqual(original)
 
     await store.getState().importProject(json, true)
-    expect(store.getState().workspace!.projects).toHaveLength(2)
-    expect(store.getState().workspace!.projects[0]).toEqual(original!.projects[0])
+    // The imported project lands after the built-in presets project.
+    const projects = store.getState().workspace!.projects
+    expect(projects).toHaveLength(3) // user + presets + imported
+    expect(projects.find((p) => p.id === original!.projects[0].id)).toEqual(original!.projects[0])
     expect(store.getState().workspace!.activeProjectId).not.toBe(original!.activeProjectId)
   })
 
