@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import { heldParams, useHoldStore } from './holds'
-import { applySceneValues, captureSceneValues, effectiveValue, resetParams, useParamStore, modulation } from './store'
+import { applySceneValues, effectiveValue, resetParams, useParamStore, modulation } from './store'
 import { getParam } from './params'
 import { createScene } from '../scenes/defaults'
 
@@ -44,13 +44,19 @@ describe('manual holds', () => {
     expect(value).toBeLessThan(Math.max(4, automated) - 0.01)
   })
 
-  it('a new scene load clears all holds', () => {
-    useParamStore.getState().setParam('effects.bloom', 2)
-    expect(heldParams().length).toBeGreaterThan(0)
+  it('a new scene load re-anchors identity holds but keeps performance holds', () => {
+    useParamStore.getState().setParam('effects.bloom', 2) // performance
+    useParamStore.getState().setParam('machine.seed', 555) // scene identity
+    useParamStore.getState().setParam('background.kind', 5) // scene identity
+    expect(heldParams().length).toBe(3)
     const scene = createScene('Fresh')
     scene.values['effects.bloom'] = 0.4
+    scene.values['machine.seed'] = 999
     applySceneValues(scene.values)
-    expect(heldParams()).toHaveLength(0)
-    expect(captureSceneValues()['effects.bloom']).toBe(0.4)
+    // Identity holds released — the scene's own structure applies.
+    expect(heldParams()).toEqual(['effects.bloom'])
+    expect(effectiveValue('machine.seed')).toBe(999)
+    // The performer's FX tweak survives the switch.
+    expect(effectiveValue('effects.bloom')).toBe(2)
   })
 })

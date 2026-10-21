@@ -5,7 +5,7 @@
 // - timed: expires 2s after the last grab, then re-enters the automated
 //   value over 250ms (no snap).
 import { create } from 'zustand'
-import { getParam } from './params'
+import { findParam, getParam } from './params'
 
 export type HoldMode = 'latch' | 'timed'
 
@@ -82,4 +82,19 @@ export function holdReentry(id: string, now: number): number {
 /** Active hold ids (UI: the Release-all button state). */
 export function heldParams(): string[] {
   return [...useHoldStore.getState().holds.keys()]
+}
+
+/** Params that define WHAT a scene is: its structure and background kind.
+ *  A scene switch re-anchors these — everything else (FX, camera, motion,
+ *  reactivity…) is the performer's shaping and SURVIVES the switch. */
+export function isSceneIdentityParam(id: string): boolean {
+  return id === 'background.kind' || findParam(id)?.structural === true
+}
+
+/** Release only the scene-identity holds (called on scene load). */
+export function releaseSceneIdentityHolds(): void {
+  const state = useHoldStore.getState()
+  for (const id of [...state.holds.keys()]) {
+    if (isSceneIdentityParam(id)) state.holds.delete(id)
+  }
 }

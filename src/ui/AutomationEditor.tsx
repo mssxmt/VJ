@@ -35,7 +35,7 @@ export function AutomationEditor() {
         )}
       </div>
       <div className="scene-actions">
-        <span className="transport-readout" title="Performer-grabbed params ignore automation until released">
+        <span className="transport-readout" title="Performer-grabbed params ignore automation until released. Performance holds survive scene switches; scene-identity holds (structure/background kind) re-anchor.">
           Holds: {holds}
         </span>
         <button aria-pressed={holdMode === 'latch'} className={holdMode === 'latch' ? 'mode-chip active' : 'mode-chip'}

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { PARAMS, SCENE_PARAMS, getParam, normalizeParamValue } from './params'
 import { macroOffsets } from './macros'
-import { holdReentry, holdValue, useHoldStore } from './holds'
+import { holdReentry, holdValue, releaseSceneIdentityHolds, useHoldStore } from './holds'
 
 interface ParamState {
   values: Record<string, number>
@@ -60,8 +60,10 @@ export function applySceneValues(values: Record<string, number>): void {
     }
   }
   modulation.clear()
-  // A new scene re-anchors every param — stale holds must not leak into it.
-  useHoldStore.getState().clear()
+  // A new scene re-anchors its IDENTITY (structure, background kind) — those
+  // holds go. Performance holds (FX/camera/motion tweaks) survive the switch:
+  // the performer's knobs are theirs for the whole set.
+  releaseSceneIdentityHolds()
   useParamStore.setState((state) => ({
     values: { ...state.values, ...values },
     sceneEpoch: state.sceneEpoch + 1,
