@@ -6,7 +6,7 @@
 import { createContext, useContext } from 'react'
 import * as THREE from 'three'
 import { PARAMS, SCENE_PARAMS, getParam } from '../control/params'
-import { modulation, useParamStore } from '../control/store'
+import { effectiveValue, useParamStore } from '../control/store'
 import { useLookStore } from '../scenes/look'
 import type { SceneDocument } from '../scenes/types'
 import type { Palette } from '../visuals/types'
@@ -58,14 +58,14 @@ function clampToRange(id: string, value: number): number {
  *  store + AUTO modulation map + look store. */
 export function createLiveDeckRuntime(): DeckRuntime {
   return {
-    read(id) {
-      const base = useParamStore.getState().values[id] ?? getParam(id).default
-      return clampToRange(id, base + (modulation.get(id) ?? 0))
-    },
+    // The FULL evaluation chain — scene base + macro offsets + AUTO
+    // modulation + manual holds — drives the actual render. A plain
+    // base+modulation read here silently ignored holds and macros, so
+    // scene switches reset the picture no matter what the hold ledger said.
+    read: (id) => effectiveValue(id),
     values() {
-      const state = useParamStore.getState().values
       const out: ValuesSnapshot = {}
-      for (const p of PARAMS) out[p.id] = clampToRange(p.id, (state[p.id] ?? p.default) + (modulation.get(p.id) ?? 0))
+      for (const p of PARAMS) out[p.id] = effectiveValue(p.id)
       return out
     },
     // The live deck re-anchors on the param store's own scene epoch (bumped

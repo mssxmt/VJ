@@ -1,6 +1,34 @@
-import { describe, expect, it } from 'vitest'
-import { createSnapshotDeckRuntime } from './DeckContext'
+import { describe, expect, it, beforeEach } from 'vitest'
+import { createLiveDeckRuntime, createSnapshotDeckRuntime } from './DeckContext'
 import { createScene } from '../scenes/defaults'
+import { applySceneValues, resetParams, useParamStore, modulation } from '../control/store'
+import { useHoldStore } from '../control/holds'
+
+describe('live deck evaluation chain', () => {
+  beforeEach(() => {
+    resetParams()
+    modulation.clear()
+    useHoldStore.getState().clear()
+  })
+
+  it('render reads honor manual holds across scene loads (the render-level fix)', () => {
+    const deck = createLiveDeckRuntime()
+    useParamStore.getState().setParam('effects.bloom', 2.6) // performer grab
+    const scene = createScene('Next')
+    scene.values['effects.bloom'] = 0.3
+    applySceneValues(scene.values)
+    // The base re-anchored, but the render must keep the performer's value.
+    expect(deck.read('effects.bloom')).toBe(2.6)
+    useHoldStore.getState().release('effects.bloom')
+    expect(deck.read('effects.bloom')).toBe(0.3)
+  })
+
+  it('render reads include AUTO modulation and clamp to range', () => {
+    const deck = createLiveDeckRuntime()
+    modulation.set('effects.bloom', 5)
+    expect(deck.read('effects.bloom')).toBe(3) // clamped to max
+  })
+})
 
 describe('deck runtime ownership', () => {
   it('snapshot deck loads scenes and notifies subscribers', () => {
