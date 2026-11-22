@@ -44,6 +44,11 @@ function snapshotRuntimeWithLoad(): ReturnType<typeof createSnapshotDeckRuntime>
 
 export function ProgramRenderer() {
   const gl = useThree((s) => s.gl)
+  // R3F reports canvas resizes through `size`; without this subscription a
+  // window resize / fullscreen toggle left the deck buffers and camera
+  // aspects stale — the composite then stretched old-aspect frames into the
+  // new canvas (the 'squashed picture' bug).
+  const size = useThree((s) => s.size)
   const deckA = useMemo(() => createLiveDeckRuntime(), [])
   const deckB = useMemo(snapshotRuntimeWithLoad, [])
   const sceneA = useMemo(() => new THREE.Scene(), [])
@@ -78,12 +83,11 @@ export function ProgramRenderer() {
 
   useEffect(() => {
     const resize = () => {
-      const w = gl.domElement.width
-      const h = gl.domElement.height
+      const buf = gl.getDrawingBufferSize(new THREE.Vector2())
       pipelineA.resize()
       pipelineB.resize()
-      cameraA.aspect = w / h
-      cameraB.aspect = w / h
+      cameraA.aspect = buf.width / buf.height
+      cameraB.aspect = buf.width / buf.height
       cameraA.updateProjectionMatrix()
       cameraB.updateProjectionMatrix()
     }
@@ -96,7 +100,8 @@ export function ProgramRenderer() {
       composite.geometry.dispose()
       composite.material.dispose()
     }
-  }, [gl, pipelineA, pipelineB, cameraA, cameraB, composite])
+    // `size` re-runs this on every window/fullscreen resize.
+  }, [gl, size, pipelineA, pipelineB, cameraA, cameraB, composite])
 
   // Load deck B whenever the performance store arms a new take.
   useEffect(() => {
