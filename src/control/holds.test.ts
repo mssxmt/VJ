@@ -48,15 +48,23 @@ describe('manual holds', () => {
     useParamStore.getState().setParam('effects.bloom', 2) // performance
     useParamStore.getState().setParam('machine.seed', 555) // scene identity
     useParamStore.getState().setParam('background.kind', 5) // scene identity
-    expect(heldParams().length).toBe(3)
+    useParamStore.getState().setParam('camera.distance', 2) // framing identity
+    expect(heldParams().length).toBe(4)
     const scene = createScene('Fresh')
     scene.values['effects.bloom'] = 0.4
     scene.values['machine.seed'] = 999
     applySceneValues(scene.values)
-    // Identity holds released — the scene's own structure applies.
+    // Identity holds released — the scene's own structure and framing apply.
     expect(heldParams()).toEqual(['effects.bloom'])
     expect(effectiveValue('machine.seed')).toBe(999)
+    expect(effectiveValue('camera.distance')).toBe(scene.values['camera.distance'])
     // The performer's FX tweak survives the switch.
     expect(effectiveValue('effects.bloom')).toBe(2)
+  })
+
+  it('global and momentary params never create holds', () => {
+    useParamStore.getState().setParam('punch.trigger', 1)
+    useParamStore.getState().setParam('audio.gain', 2)
+    expect(heldParams()).toHaveLength(0)
   })
 })

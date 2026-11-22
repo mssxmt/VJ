@@ -88,7 +88,11 @@ export function heldParams(): string[] {
  *  A scene switch re-anchors these — everything else (FX, camera, motion,
  *  reactivity…) is the performer's shaping and SURVIVES the switch. */
 export function isSceneIdentityParam(id: string): boolean {
-  return id === 'background.kind' || findParam(id)?.structural === true
+  const def = findParam(id)
+  // Camera framing is scene identity too: the Wide/Detail preset roles are
+  // BUILT on distance/fov — a surviving framing hold would render Detail as
+  // wide (or jam the camera inside the object when held at min distance).
+  return id === 'background.kind' || def?.structural === true || def?.group === 'camera'
 }
 
 /** Release only the scene-identity holds (called on scene load). */

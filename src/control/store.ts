@@ -19,9 +19,10 @@ export const useParamStore = create<ParamState>((set) => ({
   setParam: (id, value) => {
     const p = getParam(id)
     const v = normalizeParamValue(p, value)
-    // Every direct write is a performer grab: the param leaves the automated
-    // stream (hold) so AUTO cannot fight the hand (plan 6.4).
-    useHoldStore.getState().grab(id, v)
+    // Every direct write of a MODULATED param is a performer grab (plan 6.4).
+    // Global/momentary params (punch, audio input, automation config) are not
+    // in the automated stream — holds there were phantom counter noise.
+    if (p.scope !== 'global') useHoldStore.getState().grab(id, v)
     set((s) => s.values[id] === v ? s : ({ values: { ...s.values, [id]: v } }))
   },
 }))
