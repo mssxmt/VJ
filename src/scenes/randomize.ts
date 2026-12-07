@@ -9,6 +9,7 @@ import { SECONDARY_LAYER_KINDS, defaultLayerParams, normalizeLayerParams } from 
 import { createRng, hashString, pick } from '../lib/random'
 import type { LockDomain, SceneDocument, SecondaryLayer } from './types'
 import { PATTERN_LABEL, patternFromValue } from '../machine/patterns'
+import { CAMERA_MODE_LABEL, cameraModeFromValue } from '../camera/modes'
 
 export type RandomizeMode = 'variation' | 'remix' | 'newWorld'
 
@@ -71,6 +72,9 @@ function newColor(rng: () => number): string {
 function domainOf(id: string, group: string): LockDomain | null {
   if (group === 'background') return 'background'
   if (group === 'effects') return 'fx'
+  // The framing mode is world identity like the pattern (re-picked by new
+  // worlds only); distance/fov/orbit stay the performer's.
+  if (id === 'camera.mode') return 'motion'
   if (group === 'machine') {
     if (id === 'machine.visible') return null
     if (id.startsWith('machine.spin')) return 'motion'
@@ -115,11 +119,12 @@ function randomizeValues(
     if (!domain || !unlocked.has(domain)) continue
     const stream = rng(domain)
     const current = values[def.id]
-    if (def.id === 'machine.pattern') {
-      // The construction grammar IS the world's structure: only a new world
-      // re-picks it. Own stream so the pick never shifts other object draws.
+    if (def.id === 'machine.pattern' || def.id === 'camera.mode') {
+      // The construction grammar and the framing ARE the world's structure:
+      // only a new world re-picks them. Own streams so the picks never shift
+      // other draws in their domain.
       if (mode === 'newWorld') {
-        values[def.id] = def.min + Math.floor(domainRng(seed, mode, 'object:pattern')() * (def.max - def.min + 1))
+        values[def.id] = def.min + Math.floor(domainRng(seed, mode, def.id === 'machine.pattern' ? 'object:pattern' : 'motion:camera')() * (def.max - def.min + 1))
       }
       continue
     }
@@ -268,6 +273,9 @@ export function candidateSummary(base: SceneDocument, candidate: SceneDocument):
   const parts: string[] = [`seed ${candidate.values['machine.seed']}`]
   if (base.values['machine.pattern'] !== candidate.values['machine.pattern']) {
     parts.unshift(PATTERN_LABEL[patternFromValue(candidate.values['machine.pattern'])])
+  }
+  if (base.values['camera.mode'] !== candidate.values['camera.mode']) {
+    parts.push(`${CAMERA_MODE_LABEL[cameraModeFromValue(candidate.values['camera.mode'])].toLowerCase()} cam`)
   }
   if (base.values['background.kind'] !== candidate.values['background.kind']) {
     parts.push(`${BACKGROUND_KINDS[Math.round(candidate.values['background.kind'])]} bg`)

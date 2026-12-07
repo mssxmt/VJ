@@ -2,6 +2,7 @@
 // Pure data — scenes.ts composes them with role modifiers into the 64 presets.
 import type { Palette } from '../visuals/types'
 import type { LightingConfig } from '../scenes/types'
+import type { SecondaryLayerKind } from '../visuals/registry'
 
 export interface WorldDef {
   id: string
@@ -16,7 +17,7 @@ export interface WorldDef {
   /** machine.pattern index (machine/patterns.ts PATTERNS). */
   pattern: number
   /** Secondary layer blueprint (null = primary object only). */
-  layer: { kind: 'primitives' | 'swarm' | 'ribbons'; params: Record<string, number>; material: 'chrome' | 'matte' | 'emissive' | 'wire'; position: [number, number, number]; scale: [number, number, number] } | null
+  layer: { kind: SecondaryLayerKind; params: Record<string, number>; material: 'chrome' | 'matte' | 'emissive' | 'wire'; position: [number, number, number]; scale: [number, number, number] } | null
 }
 
 const baseLighting: LightingConfig = {

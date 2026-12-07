@@ -4,6 +4,7 @@ import { PARAMS, SCENE_PARAMS, findParam } from '../control/params'
 const PARAMS_MODULE = { SCENE_PARAMS, findParam }
 import { createProject, createScene, createWorkspace } from './defaults'
 import { parseProject, parseScene, parseWorkspace, validateSceneValues } from './schema'
+import { SECONDARY_LAYER_KINDS, defaultLayerParams, type SecondaryLayerKind } from '../visuals/registry'
 
 const UNKNOWN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
@@ -89,6 +90,18 @@ describe('scene document boundaries', () => {
     expect(() => parseWorkspace({ ...workspace, selectedSceneId: UNKNOWN_ID })).toThrow()
     expect(() => parseWorkspace({ ...workspace, recovery: { projectId: UNKNOWN_ID, scene: project.scenes[0] } })).toThrow()
     expect(() => parseWorkspace({ ...workspace, recovery: { projectId: project.id, scene: createScene() } })).toThrow()
+  })
+
+  it('accepts a layer of every registered family with its default params, and rejects unknown families', () => {
+    const layerOf = (kind: string) => ({
+      id: UNKNOWN_ID, enabled: true, kind, seed: 7,
+      params: kind in SECONDARY_LAYER_KINDS ? defaultLayerParams(kind as SecondaryLayerKind) : {},
+      position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], material: 'wire',
+    })
+    for (const kind of Object.keys(SECONDARY_LAYER_KINDS)) {
+      expect(parseScene({ ...createScene(), layers: [layerOf(kind)] }).layers[0].kind).toBe(kind)
+    }
+    expect(() => parseScene({ ...createScene(), layers: [layerOf('lasers')] })).toThrow(/must be one of/)
   })
 
   it('empties pads whose scene no longer exists instead of rejecting the workspace', () => {

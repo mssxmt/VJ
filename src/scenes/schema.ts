@@ -2,7 +2,7 @@ import { PARAMS, SCENE_PARAMS } from '../control/params'
 
 const PARAMS_BY_ID = new Map(PARAMS.map((param) => [param.id, param]))
 import { DEFAULT_PALETTE, type MaterialPreset, type Palette } from '../visuals/types'
-import { normalizeLayerParams, type SecondaryLayerKind } from '../visuals/registry'
+import { SECONDARY_LAYER_KINDS, normalizeLayerParams, type SecondaryLayerKind } from '../visuals/registry'
 import type { BackgroundConfig, LightingConfig, LockDomain, MacroBinding, MacroDefinition, ProjectDocument, RandomizationPolicy, RecoveryDraft, SceneDocument, SecondaryLayer, Setlist, WorkspaceDocument } from './types'
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024
@@ -27,7 +27,7 @@ const RECOVERY_KEYS: Record<string, true> = { projectId: true, scene: true }
 const PARAM_KEYS: Record<string, true> = Object.fromEntries(SCENE_PARAMS.map((param) => [param.id, true]))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
-const LAYER_KINDS: Record<string, true> = { primitives: true, swarm: true, ribbons: true }
+const LAYER_KINDS: Record<string, true> = Object.fromEntries(Object.keys(SECONDARY_LAYER_KINDS).map((kind) => [kind, true]))
 const MATERIAL_PRESETS: Record<string, true> = { chrome: true, matte: true, emissive: true, wire: true }
 const MACRO_NAMES = ['Energy', 'Motion', 'Density', 'Color', 'Space', 'Texture', 'FX', 'Mutation'] as const
 
@@ -76,7 +76,7 @@ function parseSecondaryLayer(value: unknown, index: number): SecondaryLayer {
     position: true, rotation: true, scale: true, material: true,
   }, `Scene layers[${index}]`)
   if (typeof input.kind !== 'string' || !LAYER_KINDS[input.kind]) {
-    throw new Error(`Scene layers[${index}].kind must be primitives, swarm or ribbons`)
+    throw new Error(`Scene layers[${index}].kind must be one of ${Object.keys(LAYER_KINDS).join(', ')}`)
   }
   const kind = input.kind as SecondaryLayerKind
   if (typeof input.enabled !== 'boolean') throw new Error(`Scene layers[${index}].enabled must be a boolean`)

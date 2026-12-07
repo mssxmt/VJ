@@ -4,6 +4,7 @@ import { parseScene } from './schema'
 import { AllDomainsLockedError, LOCK_DOMAINS, candidateSummary, generateCandidates, randomizeScene } from './randomize'
 import type { LockDomain } from './types'
 import { PATTERN_COUNT } from '../machine/patterns'
+import { CAMERA_MODES } from '../camera/modes'
 import type { SceneDocument } from './types'
 
 function baseScene(overrides: Partial<SceneDocument['randomization']> = {}): SceneDocument {
@@ -80,6 +81,20 @@ describe('randomizeScene', () => {
     const scene = baseScene({ lockedDomains: ['object'] })
     scene.values['machine.pattern'] = 2
     expect(randomizeScene({ scene, mode: 'newWorld', seed: 9 }).values['machine.pattern']).toBe(2)
+  })
+
+  it('re-frames the camera mode only for a new world, and never under a motion lock', () => {
+    const scene = baseScene()
+    scene.values['camera.mode'] = 1
+    expect(randomizeScene({ scene, mode: 'variation', seed: 5 }).values['camera.mode']).toBe(1)
+    expect(randomizeScene({ scene, mode: 'remix', seed: 5 }).values['camera.mode']).toBe(1)
+    const picks = new Set(
+      Array.from({ length: 24 }, (_, i) => randomizeScene({ scene, mode: 'newWorld', seed: i }).values['camera.mode']),
+    )
+    expect(picks.size).toBe(CAMERA_MODES.length)
+    const locked = baseScene({ lockedDomains: ['motion'] })
+    locked.values['camera.mode'] = 3
+    for (let i = 0; i < 8; i++) expect(randomizeScene({ scene: locked, mode: 'newWorld', seed: i }).values['camera.mode']).toBe(3)
   })
 
   it('throws a typed error when every domain is locked', () => {

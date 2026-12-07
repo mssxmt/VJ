@@ -1,4 +1,7 @@
 import { PATTERN_COUNT } from '../machine/patterns'
+import { CAMERA_MODES } from '../camera/modes'
+
+const CAMERA_MODE_COUNT = CAMERA_MODES.length
 
 export type ParamGroup = 'machine' | 'effects' | 'camera' | 'audio' | 'auto' | 'punch' | 'hud' | 'background'
 
@@ -69,6 +72,9 @@ const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'mo
   { id: 'camera.orbitSpeed', label: 'Orbit Speed', group: 'camera', min: -2, max: 2, default: 0.1 },
   { id: 'camera.shake', label: 'Shake', group: 'camera', min: 0, max: 1, default: 0.3 },
   { id: 'camera.fov', label: 'FOV', group: 'camera', min: 20, max: 120, default: 50, step: 1 },
+  // Index into camera/modes.ts CAMERA_MODES (orbit, drift, top, low).
+  { id: 'camera.mode', label: 'Cam Mode', group: 'camera', min: 0, max: CAMERA_MODE_COUNT - 1, default: 0, step: 1 },
+  { id: 'camera.height', label: 'Cam Height', group: 'camera', min: -1, max: 1, default: 0 },
   // audio
   { id: 'audio.gain', label: 'Input Gain', group: 'audio', min: 0, max: 4, default: 1 },
   { id: 'audio.onsetSense', label: 'Onset Sens.', group: 'audio', min: 0.5, max: 4, default: 1.5 },

@@ -2,7 +2,7 @@
 // machine/organism surface). Single source of truth for per-kind parameters:
 // the scene schema validates against it, the WorldEditor renders sliders from
 // it, and the family renderers read the keys it defines.
-export type SecondaryLayerKind = 'primitives' | 'swarm' | 'ribbons'
+export type SecondaryLayerKind = 'primitives' | 'swarm' | 'ribbons' | 'rings' | 'spectrum' | 'terrain'
 
 export interface LayerParamDef {
   id: string
@@ -49,6 +49,39 @@ export const SECONDARY_LAYER_KINDS: Record<SecondaryLayerKind, { label: string; 
       { id: 'twist', label: 'Twist', min: 0, max: 3, default: 1, structural: false },
       { id: 'speed', label: 'Speed', min: 0, max: 3, default: 0.6, structural: false },
       { id: 'shimmer', label: 'Shimmer', min: 0, max: 1, default: 0.4, structural: false },
+    ],
+  },
+  rings: {
+    label: 'Halo rings',
+    params: [
+      { id: 'count', label: 'Rings', min: 3, max: 32, default: 12, step: 1, structural: true },
+      { id: 'radius', label: 'Radius', min: 1, max: 14, default: 6, structural: false },
+      { id: 'spread', label: 'Spread', min: 0, max: 1, default: 0.55, structural: false },
+      { id: 'tilt', label: 'Tilt', min: 0, max: 1, default: 0.35, structural: false },
+      { id: 'speed', label: 'Precess', min: 0, max: 3, default: 0.5, structural: false },
+      { id: 'react', label: 'React', min: 0, max: 1, default: 0.6, structural: false },
+    ],
+  },
+  spectrum: {
+    label: 'Spectrum',
+    params: [
+      { id: 'bars', label: 'Bars', min: 16, max: 96, default: 48, step: 1, structural: true },
+      // 0 crown (standing ring), 1 sun (flat, outward), 2 wall (mirrored line)
+      { id: 'layout', label: 'Layout', min: 0, max: 2, default: 0, step: 1, structural: true },
+      { id: 'radius', label: 'Radius', min: 1, max: 14, default: 5, structural: false },
+      { id: 'height', label: 'Height', min: 0.2, max: 6, default: 2.4, structural: false },
+      { id: 'width', label: 'Width', min: 0.02, max: 0.5, default: 0.1, structural: false },
+      { id: 'spin', label: 'Spin', min: -1, max: 1, default: 0.1, structural: false },
+    ],
+  },
+  terrain: {
+    label: 'Terrain',
+    params: [
+      { id: 'detail', label: 'Detail', min: 16, max: 96, default: 48, step: 1, structural: true },
+      { id: 'size', label: 'Size', min: 8, max: 60, default: 30, structural: false },
+      { id: 'height', label: 'Height', min: 0, max: 5, default: 1.8, structural: false },
+      { id: 'speed', label: 'Speed', min: 0, max: 3, default: 0.8, structural: false },
+      { id: 'rough', label: 'Ridges', min: 0, max: 1, default: 0.5, structural: false },
     ],
   },
 }

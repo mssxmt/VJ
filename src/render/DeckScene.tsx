@@ -20,12 +20,20 @@ import { BACKGROUND_KINDS } from '../backgrounds/types'
 import { Primitives } from '../visuals/Primitives'
 import { Swarm } from '../visuals/Swarm'
 import { Ribbons } from '../visuals/Ribbons'
+import { Halo } from '../visuals/Halo'
+import { Spectrum } from '../visuals/Spectrum'
+import { Terrain } from '../visuals/Terrain'
+import type { SecondaryLayerKind } from '../visuals/registry'
+import type { LayerVisualProps } from '../visuals/types'
 import { DeckContext, type DeckRuntime, type LookSnapshot } from './DeckContext'
 import { useDeck } from './DeckContext'
 import { useDeckFrame } from './useDeckFrame'
 import { useQualityStore } from './qualityStore'
+import { ORBIT_RATE, cameraModeFromValue, cameraPose } from '../camera/modes'
 
-const LAYER_COMPONENTS = { primitives: Primitives, swarm: Swarm, ribbons: Ribbons } as const
+const LAYER_COMPONENTS: Record<SecondaryLayerKind, (props: LayerVisualProps) => ReactNode> = {
+  primitives: Primitives, swarm: Swarm, ribbons: Ribbons, rings: Halo, spectrum: Spectrum, terrain: Terrain,
+}
 
 function lookKey(look: LookSnapshot): string {
   return `${look.palette.main}|${look.lighting.keyIntensity}|${look.bgColors[0]}|${look.bgAssetId ?? ''}|${look.layers.map((l) => `${l.id}:${l.kind}`).join(',')}`
@@ -124,8 +132,9 @@ function DeckEnvironment({ scene }: { scene: THREE.Scene }) {
   return null
 }
 
-/** Per-deck camera: deck A keeps interactive OrbitControls; deck B is a pure
- *  param-driven orbit (its snapshot camera params, no input handling). */
+/** Per-deck camera. camera.mode picks the framing (camera/modes.ts). Deck A
+ *  in Orbit mode keeps interactive OrbitControls; every other mode, and deck
+ *  B always, is driven programmatically from the deck's params. */
 function DeckCameraRig({ camera, interactive }: { camera: THREE.PerspectiveCamera; interactive: boolean }) {
   const deck = useDeck()
   const controls = useRef<OrbitControlsImpl>(null!)
@@ -135,61 +144,72 @@ function DeckCameraRig({ camera, interactive }: { camera: THREE.PerspectiveCamer
   const sceneEpoch = useSyncExternalStore(deck.onSceneEpoch, deck.sceneEpoch, deck.sceneEpoch)
   const rng = useMemo(() => createRng(12345), [])
   const didReanchor = useRef(-1)
-  const lastDelta = useRef(1 / 60)
+  const target = useMemo(() => new THREE.Vector3(), [])
+  const spherical = useMemo(() => new THREE.Spherical(), [])
 
   useDeckFrame((state, delta) => {
-    lastDelta.current = Math.min(0.05, delta)
+    const dt = Math.min(0.05, delta)
+    const t = state.clock.elapsedTime
+    const pose = cameraPose(cameraModeFromValue(deck.read('camera.mode')), t, deck.read('camera.height'))
+    const c = interactive ? controls.current : null
+    const handheld = c !== null && deck.read('camera.mode') < 0.5
     if (didReanchor.current !== sceneEpoch) {
       didReanchor.current = sceneEpoch
       baseRadius.current = deck.read('camera.distance')
-      lastCut.current = state.clock.elapsedTime
+      lastCut.current = t
+      if (handheld && camera.position.lengthSq() > 1e-6) {
+        // A scene switch re-frames the elevation; the performer's azimuth stays.
+        spherical.setFromVector3(camera.position)
+        camera.position.setFromSphericalCoords(spherical.radius, pose.phi, spherical.theta)
+        camera.lookAt(0, 0, 0)
+      }
     }
     const auto = deck.read('auto.master') > 0.5 && deck.read('auto.camera') > 0.5
     const baseDist = deck.read('camera.distance')
-    const t = state.clock.elapsedTime
     const p = deck.punch.value * deck.read('punch.strength')
+    const cut = auto && audioFrame.onset && t - lastCut.current > 0.35
+    if (cut) {
+      lastCut.current = t
+      baseRadius.current = baseDist * (0.7 + rng() * 0.6)
+    } else if (!auto) {
+      baseRadius.current = baseDist
+    }
 
-    if (interactive && controls.current) {
-      const c = controls.current
+    if (c) c.enabled = handheld
+    if (handheld) {
       // A camera born at the origin has a zero orbit radius — OrbitControls
       // cannot recover from that (it orbits AT the target). Seed a valid
       // spherical position once; controls own it afterwards.
       if (camera.position.lengthSq() < 1e-6) {
-        camera.position.setFromSphericalCoords(deck.read('camera.distance'), 1.05, 0.6)
+        camera.position.setFromSphericalCoords(baseDist, pose.phi, 0.6)
         camera.lookAt(0, 0, 0)
       }
       c.autoRotate = true
       c.autoRotateSpeed = deck.read('camera.orbitSpeed') * 10
-      if (auto && audioFrame.onset && t - lastCut.current > 0.35) {
-        lastCut.current = t
-        baseRadius.current = baseDist * (0.7 + rng() * 0.6)
-        const cutTheta = rng() * Math.PI * 2
-        const phi = 0.3 + rng() * 1.2
-        camera.position.setFromSphericalCoords(baseRadius.current, phi, cutTheta)
+      if (cut) {
+        camera.position.setFromSphericalCoords(baseRadius.current, 0.3 + rng() * 1.2, rng() * Math.PI * 2)
         camera.lookAt(0, 0, 0)
-      } else if (!auto) {
-        baseRadius.current = baseDist
       }
+      c.update()
+      const r = camera.position.length()
+      if (r > 1e-6) camera.position.multiplyScalar((baseRadius.current * (1 - p * 0.9)) / r)
+      // Keep the programmatic azimuth in step so leaving Orbit does not jump.
+      theta.current = Math.atan2(camera.position.x, camera.position.z)
     } else {
-      // Snapshot deck: plain spherical orbit matching autoRotate's feel.
-      theta.current -= deck.read('camera.orbitSpeed') * 10 * Math.min(0.05, lastDelta.current)
-      if (auto && audioFrame.onset && t - lastCut.current > 0.35) {
-        lastCut.current = t
-        baseRadius.current = baseDist * (0.7 + rng() * 0.6)
-      } else if (!auto) {
-        baseRadius.current = baseDist
-      }
-      camera.position.setFromSphericalCoords(baseRadius.current, 1.05, theta.current)
-      camera.lookAt(0, 0, 0)
+      // OrbitControls.update() would re-aim at the origin and auto-rotate on
+      // top of this pose, so it is not called while it is disabled.
+      if (c) c.autoRotate = false
+      theta.current -= deck.read('camera.orbitSpeed') * ORBIT_RATE * pose.thetaRate * dt
+      if (cut) theta.current += (rng() < 0.5 ? -1 : 1) * (0.6 + rng() * 1.2)
+      target.set(pose.target[0], pose.target[1], pose.target[2])
+      camera.position
+        .setFromSphericalCoords(baseRadius.current * pose.radiusScale * (1 - p * 0.9), pose.phi, theta.current)
+        .add(target)
+      camera.lookAt(target)
     }
 
     camera.fov = deck.read('camera.fov') + p * 55
     camera.updateProjectionMatrix()
-    if (controls.current) controls.current.update()
-
-    const targetRadius = baseRadius.current * (1 - p * 0.9)
-    const r = camera.position.length()
-    if (r > 1e-6) camera.position.multiplyScalar(targetRadius / r)
 
     const shake = deck.read('camera.shake') * audioFrame.onsetEnv * 0.15
     camera.position.x += (rng() - 0.5) * shake
