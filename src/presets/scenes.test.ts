@@ -3,19 +3,27 @@ import { describe, expect, it } from 'vitest'
 // static imports for the scale test (no dynamic import in source)
 import { buildAllPresets, buildPreset, ROLES } from './scenes'
 import { WORLDS } from './worlds'
+import { PATTERNS } from '../machine/patterns'
+import { SECONDARY_LAYER_KINDS } from '../visuals/registry'
+import { CAMERA_MODES } from '../camera/modes'
+import { PRESET_PROJECT_ID, withPresets } from './index'
 import { parseScene } from '../scenes/schema'
 import { createScene, createWorkspace } from '../scenes/defaults'
 import { parseWorkspace } from '../scenes/schema'
 
 describe('preset scenes', () => {
-  it('builds exactly 64 presets with unique ids and valid documents', () => {
+  it('builds one preset per world x role with unique ids and valid documents', () => {
     const presets = buildAllPresets()
-    expect(presets).toHaveLength(64)
-    const ids = new Set(presets.map((s) => s.id))
-    expect(ids.size).toBe(64)
+    expect(presets).toHaveLength(WORLDS.length * ROLES.length)
+    expect(new Set(presets.map((s) => s.id)).size).toBe(presets.length)
     for (const preset of presets) {
       expect(() => parseScene(preset)).not.toThrow()
     }
+  })
+
+  it('keeps the original preset ids stable so stored pads still resolve', () => {
+    // world 3 / role 4 was shipped before worlds were appended
+    expect(buildPreset(3, 4).id).toBe('0000003a-004b-4000-8000-00000000c0de')
   })
 
   it('is deterministic: the same indices build the identical document', () => {
@@ -24,11 +32,30 @@ describe('preset scenes', () => {
     expect(a).toEqual(b)
   })
 
-  it('all eight worlds are present and distinguishable by palette', () => {
+  it('every world is distinguishable by palette', () => {
     const presets = buildAllPresets()
     const palettes = new Set(presets.map((s) => s.palette.main + s.palette.emission))
-    expect(palettes.size).toBe(8)
-    expect(WORLDS).toHaveLength(8)
+    expect(palettes.size).toBe(WORLDS.length)
+  })
+
+  it('worlds cover every object pattern, layer family and camera mode', () => {
+    expect(new Set(WORLDS.map((w) => w.pattern))).toEqual(new Set(PATTERNS.map((_, i) => i)))
+    expect(new Set(WORLDS.flatMap((w) => (w.layer ? [w.layer.kind] : [])))).toEqual(new Set(Object.keys(SECONDARY_LAYER_KINDS)))
+    expect(new Set(WORLDS.map((w) => w.camera))).toEqual(new Set(CAMERA_MODES.map((_, i) => i)))
+  })
+
+  it('no two worlds share the same pattern + layer + camera combination', () => {
+    const combos = WORLDS.map((w) => `${w.pattern}|${w.layer?.kind ?? '-'}|${w.camera}`)
+    expect(new Set(combos).size).toBe(WORLDS.length)
+  })
+
+  it('a world\'s presets carry its pattern and framing into the scene values', () => {
+    WORLDS.forEach((world, w) => {
+      const groove = buildPreset(w, 1)
+      expect(groove.values['machine.pattern']).toBe(world.pattern)
+      expect(groove.values['camera.mode']).toBe(world.camera)
+      expect(groove.values['machine.partCount']).toBe(world.partCount)
+    })
   })
 
   it('roles differ beyond the seed: at least two params move vs the world base', () => {
@@ -58,7 +85,7 @@ describe('preset library scale', () => {
     const base = createWorkspace()
     const scenes = []
     for (let i = 0; i < 1000; i++) {
-      const scene = buildPreset(i % 8, i % 8)
+      const scene = buildPreset(i % WORLDS.length, i % ROLES.length)
       scene.id = crypto.randomUUID()
       scene.name = `Scale ${i}`
       scene.tags = []
@@ -72,5 +99,49 @@ describe('preset library scale', () => {
     expect(parsed.projects[0]!.scenes).toHaveLength(1000)
     // Budget: parsing must stay interactive (CI variance tolerated).
     expect(ms).toBeLessThan(5000)
+  })
+})
+
+describe('preset project refresh', () => {
+  it('replaces a stored preset project with the current build, keeping the playing preset and user projects', () => {
+    const base = createWorkspace()
+    const seeded = withPresets(base)
+    const stale = seeded.projects.find((p) => p.id === PRESET_PROJECT_ID)!
+    const playing = stale.scenes[10]!
+    const old = {
+      ...stale,
+      name: 'Presets (64)',
+      scenes: stale.scenes.slice(0, 64).map((s) => ({ ...s, name: `${s.name} (old)`, values: { ...s.values, 'machine.pattern': 0 } })),
+      activeSceneId: playing.id,
+    }
+    const workspace = { ...seeded, projects: seeded.projects.map((p) => (p.id === PRESET_PROJECT_ID ? old : p)) }
+
+    const refreshed = withPresets(workspace)
+    const presets = refreshed.projects.find((p) => p.id === PRESET_PROJECT_ID)!
+    expect(presets.scenes).toHaveLength(WORLDS.length * ROLES.length)
+    expect(presets.scenes.some((s) => s.name.endsWith('(old)'))).toBe(false)
+    expect(presets.name).toBe(`Presets (${presets.scenes.length})`)
+    expect(presets.activeSceneId).toBe(playing.id)
+    expect(refreshed.projects[0]).toBe(workspace.projects[0])
+    expect(() => parseWorkspace(refreshed)).not.toThrow()
+  })
+
+  it('falls back to the first preset when the selected one no longer ships', () => {
+    const seeded = withPresets(createWorkspace())
+    const presets = seeded.projects.find((p) => p.id === PRESET_PROJECT_ID)!
+    const ghost = { ...presets.scenes[0]!, id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', name: 'Retired' }
+    const workspace = {
+      ...seeded,
+      activeProjectId: PRESET_PROJECT_ID,
+      selectedSceneId: ghost.id,
+      projects: seeded.projects.map((p) => (p.id === PRESET_PROJECT_ID ? { ...p, scenes: [...p.scenes, ghost], activeSceneId: ghost.id } : p)),
+      recovery: { projectId: PRESET_PROJECT_ID, scene: ghost },
+    }
+    const refreshed = withPresets(workspace)
+    const fresh = refreshed.projects.find((p) => p.id === PRESET_PROJECT_ID)!
+    expect(fresh.activeSceneId).toBe(fresh.scenes[0]!.id)
+    expect(refreshed.selectedSceneId).toBe(fresh.scenes[0]!.id)
+    expect(refreshed.recovery).toBeNull()
+    expect(() => parseWorkspace(refreshed)).not.toThrow()
   })
 })

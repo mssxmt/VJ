@@ -228,7 +228,9 @@ export function createSceneStore(
               new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Scene storage timed out — retry')), 6000)),
             ])
             // The built-in 64-preset project rides every workspace (idempotent).
-            const workspace = withPresets(stored ? parseWorkspace(stored) : createWorkspace())
+            // Re-parse after the preset refresh: it prunes pads that point at
+            // presets a newer build no longer ships.
+            const workspace = parseWorkspace(withPresets(stored ? parseWorkspace(stored) : createWorkspace()))
             if (!stored) await queueSave(workspace)
             const project = currentProject(workspace)
             const draft = sceneIn(project, workspace.selectedSceneId)

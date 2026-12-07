@@ -1,4 +1,4 @@
-// The 64 built-in scene presets: 8 worldviews x 8 performance roles. Each
+// The built-in scene presets: every worldview x 8 performance roles. Each
 // role moves at least two axes beyond the world base (density, motion, FX,
 // camera framing) so roles are never just seed changes. Shipped read-only;
 // editing duplicates into a user scene.
@@ -23,8 +23,8 @@ export const ROLES: readonly { id: RoleId; label: string }[] = [
 
 /** Role modifiers: which param ids each role pushes, relative to defaults. */
 const ROLE_MODS: Record<RoleId, (values: Record<string, number>, world: WorldDef) => void> = {
-  intro: (v) => {
-    v['machine.partCount'] = 14
+  intro: (v, world) => {
+    v['machine.partCount'] = Math.max(6, Math.round(world.partCount * 0.35))
     v['machine.reactivity'] = 0.45
     v['effects.bloom'] = 0.35
     v['camera.distance'] = 17
@@ -78,8 +78,8 @@ const ROLE_MODS: Record<RoleId, (values: Record<string, number>, world: WorldDef
     v['machine.convulse'] = 0.8
     v['hud.targets'] = 7
   },
-  outro: (v) => {
-    v['machine.partCount'] = 10
+  outro: (v, world) => {
+    v['machine.partCount'] = Math.max(6, Math.round(world.partCount * 0.25))
     v['machine.reactivity'] = 0.3
     v['effects.bloom'] = 0.25
     v['camera.distance'] = 21
@@ -106,6 +106,8 @@ function worldLayer(world: WorldDef, role: RoleId, worldIndex: number): Secondar
   if (role === 'intro' || role === 'outro') {
     if ('count' in params) params.count = Math.max(layer.kind === 'swarm' ? 100 : 4, Math.round(params.count * 0.35))
     if ('pulse' in params) params.pulse = 0.15
+    if ('bars' in params) params.bars = Math.max(16, Math.round(params.bars * 0.5))
+    if ('react' in params) params.react = 0.3
   }
   if (role === 'drop' || role === 'build') {
     if ('count' in params) params.count = Math.round(params.count * 1.3)
@@ -135,6 +137,10 @@ export function buildPreset(worldIndex: number, roleIndex: number): SceneDocumen
   const values: Record<string, number> = Object.fromEntries(SCENE_PARAMS.map((p) => [p.id, scene.values[p.id] ?? p.default]))
   values['machine.seed'] = world.seed
   values['machine.pattern'] = world.pattern
+  values['machine.partCount'] = world.partCount
+  values['machine.symmetry'] = world.symmetry
+  values['camera.mode'] = world.camera
+  values['camera.height'] = world.cameraHeight
   values['background.kind'] = world.backgroundKind
   ROLE_MODS[role](values, world)
   // Role tweaks can push structural ints past their step grid — normalize.
@@ -151,7 +157,7 @@ export function buildPreset(worldIndex: number, roleIndex: number): SceneDocumen
   }
 }
 
-/** All 64 presets (8 worlds x 8 roles), deterministic. */
+/** Every preset (worlds x roles), deterministic and in world-major order. */
 export function buildAllPresets(): SceneDocument[] {
   const out: SceneDocument[] = []
   for (let w = 0; w < WORLDS.length; w++) {
