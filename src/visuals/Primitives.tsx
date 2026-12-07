@@ -4,7 +4,7 @@
 // instances once; per-frame work is a staggered low-band scale pulse, a
 // high-band emissive lift and continuous group spin. No per-frame allocation.
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { HIGH_BAND, KICK_BAND } from '../audio/bands'
@@ -150,7 +150,7 @@ export function Primitives({ seed, params, palette, material: preset, reactivity
     if (meshRef.current) writeMatrices(meshRef.current, placements, size, 0, 0)
   }, [placements, size, meshRef])
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const dt = Math.min(delta, 0.05)
     const resp = Math.min(1, reactivity)
     const wave = audioFrame.bands[KICK_BAND] * pulse * resp * PULSE_LIFT

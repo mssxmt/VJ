@@ -5,7 +5,7 @@
 // into vertex colors — fading to black, which matches the cleared canvas
 // behind the grid.
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioBoost, type KindProps } from './common'
 
@@ -130,7 +130,7 @@ export function Grid({ density, speed, depth, colors }: KindProps) {
   }, [])
 
   const offset = useRef(0)
-  useFrame((_, delta) => {
+  useDeckFrame((_, delta) => {
     // Scroll toward the camera (+Z) and wrap on the accent period — the
     // margin rows past the fade keep the snap invisible.
     offset.current += delta * speed * 6 * audioBoost(speed)

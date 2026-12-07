@@ -5,7 +5,7 @@
 //  - flash      : a bright central glow sphere that pops and fades
 // All additive + toneMapped-off so they read as light, not solid geometry.
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { KICK_BAND } from '../audio/bands'
@@ -75,7 +75,7 @@ export function KickBurst() {
 
   const flashEnergy = useRef(0)
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const t = state.clock.elapsedTime
     const wantRings = deck.read('effects.kickRings') > 0.5
     const wantParticles = deck.read('effects.kickParticles') > 0.5

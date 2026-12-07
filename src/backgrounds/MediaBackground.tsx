@@ -5,7 +5,8 @@
 // in. Autoplay needs an explicit user gesture ("Enable media" in the Asset
 // Browser); until then the first frame holds as a still.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { getAssetBlob } from '../assets/repository'
 import { isVideoMime } from '../assets/types'
@@ -83,7 +84,7 @@ export function MediaBackground({ density, depth, scale, assetId, kind }: Omit<K
     }
   }, [fetched])
 
-  useFrame(() => {
+  useDeckFrame(() => {
     if (fetched && 'video' in fetched && fetched.video && isVideo) {
       // Playback rate from the speed param (0.25x..2x), muted always.
       const rate = 0.25 + density * 1.75

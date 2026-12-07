@@ -4,7 +4,7 @@
 // audio onset fires one outward impulse. All state lives in typed arrays —
 // nothing is allocated per frame.
 import { useEffect, useMemo } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { createRng } from '../lib/random'
@@ -92,7 +92,7 @@ export function Swarm({ seed, params, palette, reactivity }: LayerVisualProps) {
     [swarm, pointsMaterial],
   )
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const dt = Math.min(delta, 0.05)
     const t = state.clock.elapsedTime
     const { positions, velocities, variance, phase, count: n } = swarm

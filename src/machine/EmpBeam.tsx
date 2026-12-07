@@ -4,7 +4,7 @@
 // electrical flicker, and sparking particles along the shaft. Additive +
 // toneMapped-off so it reads as energy/light.
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { HIGH_BAND } from '../audio/bands'
@@ -85,7 +85,7 @@ export function EmpBeam() {
     [],
   )
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const want = deck.read('effects.empBeam') > 0.5 && deck.read('machine.visible') > 0.5
     const t = state.clock.elapsedTime
     const high = audioFrame.bands[HIGH_BAND]

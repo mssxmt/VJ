@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { computeRms, bandLevel, SpectralFlux } from './features'
+import { computeRms, bandLevel, SpectralFlux, spectrumBins } from './features'
 
 describe('computeRms', () => {
   it('is 0 for silence and ~0.707 for a full-scale sine', () => {
@@ -55,5 +55,31 @@ describe('SpectralFlux.reset', () => {
     // First frame after reset: not enough history → no onset, even though the
     // spectrum jumped.
     expect(flux.update(loud, 1.5).onset).toBe(false)
+  })
+})
+
+describe('spectrumBins', () => {
+  it('maps a loud low tone to the low end and leaves the highs quiet', () => {
+    const sr = 48000
+    const fft = 2048
+    const mags = new Float32Array(fft / 2)
+    const binHz = sr / fft
+    mags[Math.round(60 / binHz)] = 0.9 // 60 Hz tone
+    const out = new Float32Array(48)
+    spectrumBins(mags, sr, fft, out)
+    const lowPeak = Math.max(...out.slice(0, 12))
+    const highPeak = Math.max(...out.slice(36))
+    expect(lowPeak).toBeGreaterThan(0.5)
+    expect(highPeak).toBe(0)
+  })
+
+  it('never reads outside the FFT and stays within 0..1', () => {
+    const mags = new Float32Array(1024).fill(1)
+    const out = new Float32Array(48)
+    spectrumBins(mags, 44100, 2048, out)
+    for (const v of out) {
+      expect(v).toBeGreaterThan(0)
+      expect(v).toBeLessThanOrEqual(1)
+    }
   })
 })

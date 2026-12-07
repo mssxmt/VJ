@@ -3,7 +3,7 @@
 // controls contrast (tight wisps vs soft haze), scale the pattern frequency,
 // speed a slow drift. depth is unused (flat backdrop).
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioBoost, type KindProps } from './common'
 import { BACKDROP_RADIUS } from './Gradient'
@@ -110,7 +110,7 @@ export function NoiseField({ density, speed, scale, colors }: KindProps) {
   }, [material, density, scale])
 
   const phase = useRef(0)
-  useFrame((_, delta) => {
+  useDeckFrame((_, delta) => {
     phase.current += delta * (0.03 + speed * 0.15) * audioBoost(speed)
     material.uniforms.uTime.value = phase.current
   })

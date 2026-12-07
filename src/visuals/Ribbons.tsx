@@ -3,7 +3,7 @@
 // (seed/strands/length/width/curl) rebuild geometry; per-frame work is only
 // group spin + audio pulse scale, per-strand axial twist and emissive shimmer.
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { HIGH_BAND, KICK_BAND } from '../audio/bands'
@@ -135,7 +135,7 @@ export function Ribbons({ seed, params, palette, material: preset, reactivity }:
   const spinRef = useRef<THREE.Group>(null!)
   const strandMeshes = useRef<(THREE.Mesh | null)[]>([])
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const dt = Math.min(delta, 0.05)
     const t = state.clock.elapsedTime
     const resp = Math.min(1, reactivity)

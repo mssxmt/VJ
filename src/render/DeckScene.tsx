@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { audioFrame } from '../audio/frame'
 import { createRng } from '../lib/random'
 import { MachineObject } from '../machine/MachineObject'
@@ -22,6 +22,8 @@ import { Swarm } from '../visuals/Swarm'
 import { Ribbons } from '../visuals/Ribbons'
 import { DeckContext, type DeckRuntime, type LookSnapshot } from './DeckContext'
 import { useDeck } from './DeckContext'
+import { useDeckFrame } from './useDeckFrame'
+import { useQualityStore } from './qualityStore'
 
 const LAYER_COMPONENTS = { primitives: Primitives, swarm: Swarm, ribbons: Ribbons } as const
 
@@ -33,7 +35,9 @@ function DeckBackground() {
   const deck = useDeck()
   useSyncExternalStore(deck.onLookChange, () => lookKey(deck.look()), () => '')
   const look = deck.look()
-  const kind = BACKGROUND_KINDS[Math.min(5, Math.max(0, Math.round(deck.read('background.kind'))))]
+  // Full range: clamping at 5 silently turned every image/video background
+  // (kinds 6/7) into the starfield.
+  const kind = BACKGROUND_KINDS[Math.min(BACKGROUND_KINDS.length - 1, Math.max(0, Math.round(deck.read('background.kind'))))]
   const params = {
     density: deck.read('background.density'),
     speed: deck.read('background.speed'),
@@ -85,6 +89,9 @@ let envRefcount = 0
 function DeckEnvironment({ scene }: { scene: THREE.Scene }) {
   const gl = useThree((s) => s.gl)
   const deck = useDeck()
+  // A restored GPU context has lost the PMREM render target's contents —
+  // rebuilding on the epoch brings the chrome reflections back.
+  const contextEpoch = useQualityStore((s) => s.contextEpoch)
   useSyncExternalStore(deck.onLookChange, () => lookKey(deck.look()), () => '')
   useEffect(() => {
     // Dark chrome is unreadable without something to reflect. RoomEnvironment
@@ -113,7 +120,7 @@ function DeckEnvironment({ scene }: { scene: THREE.Scene }) {
         pmrem.dispose()
       }
     }
-  }, [gl, scene, deck])
+  }, [gl, scene, deck, contextEpoch])
   return null
 }
 
@@ -130,7 +137,7 @@ function DeckCameraRig({ camera, interactive }: { camera: THREE.PerspectiveCamer
   const didReanchor = useRef(-1)
   const lastDelta = useRef(1 / 60)
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     lastDelta.current = Math.min(0.05, delta)
     if (didReanchor.current !== sceneEpoch) {
       didReanchor.current = sceneEpoch
@@ -204,6 +211,9 @@ export function DeckScene({
   deck: DeckRuntime
   interactive: boolean
 }) {
+  // The deck camera is injected into the portal state: without it every
+  // `state.camera` inside the deck (HUD projection, AZ/EL + distance
+  // readouts, media backdrop fit) read R3F's static root camera.
   return createPortal(
     <DeckContextProvider deck={deck}>
       <DeckEnvironment scene={scene} />
@@ -218,6 +228,7 @@ export function DeckScene({
       <HudLayer />
     </DeckContextProvider>,
     scene,
+    { camera },
   )
 }
 

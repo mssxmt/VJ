@@ -36,17 +36,16 @@ export class DeckPipeline {
   private readonly hud: HudOverlayEffectImpl
   private disposed = false
 
-  private readonly gl: THREE.WebGLRenderer
-
   constructor(
     gl: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.Camera,
   ) {
-    this.gl = gl
     this.composer = new EffectComposer(gl, {
       frameBufferType: THREE.HalfFloatType,
-      multisampling: 0, // two decks must not double the MSAA cost blindly
+      // Samples are set by resize() from the pixel budget (quality.ts): two
+      // decks must not double a 4K MSAA cost blindly.
+      multisampling: 0,
     })
     this.composer.addPass(new RenderPass(scene, camera))
     this.bloom = new BloomEffect({ luminanceThreshold: 0.4, mipmapBlur: true, intensity: 0.7 })
@@ -100,15 +99,19 @@ export class DeckPipeline {
     this.composer.render(dt)
   }
 
-  /** Render one warm-up frame (Cue ready check) without advancing effects
-   *  from stale state — the drive still runs so uniforms are valid. */
-  warmup(deck: DeckRuntime, elapsed: number): void {
-    this.render(deck, 0, elapsed)
+  /** Size every buffer to the renderer's current drawing buffer. setSize must
+   *  receive the renderer's LOGICAL (CSS) size: postprocessing forwards any
+   *  other value to renderer.setSize as a CSS size, and the old pixel-size
+   *  call multiplied the canvas by the DPR on every resize (1600x900 @2x grew
+   *  to 12800x7200 → black on 4K). Equal sizes skip that call entirely. */
+  resize(samples: number): void {
+    if (this.disposed) return
+    if (this.composer.multisampling !== samples) this.composer.multisampling = samples
+    const logical = this.composer.getRenderer().getSize(this.logicalSize)
+    this.composer.setSize(logical.x, logical.y, false)
   }
 
-  resize(): void {
-    this.composer.setSize(this.gl.domElement.width, this.gl.domElement.height)
-  }
+  private readonly logicalSize = new THREE.Vector2()
 
   dispose(): void {
     if (this.disposed) return

@@ -4,7 +4,7 @@
 // CameraRig/Effects in App so this useFrame runs last at priority 0 and sees
 // this frame's mesh + camera transforms.
 import { useEffect, useRef, type MutableRefObject } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { MAX_TRACKED } from '../control/params'
@@ -355,7 +355,7 @@ export function HudLayer() {
     loadHudFonts()
   }, [])
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const dt = Math.min(delta, 0.05) // clamp to avoid jumps on tab refocus
     const { canvas, ctx, texture } = deck.hudSurface()
     if (deck.read('hud.visible') < 0.5) {

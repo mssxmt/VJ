@@ -20,3 +20,8 @@ export const KICK_BAND = 0
 
 /** Semantic alias: the top band (air / brilliance). */
 export const HIGH_BAND = BAND_COUNT - 1
+
+/** Resolution of audioFrame.spectrum (log-spaced, SPECTRUM_MIN_HZ..16 kHz). */
+export const SPECTRUM_BINS = 48
+export const SPECTRUM_MIN_HZ = 30
+export const SPECTRUM_MAX_HZ = 16000

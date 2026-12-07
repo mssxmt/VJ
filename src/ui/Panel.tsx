@@ -15,6 +15,7 @@ import { MacroControls } from './MacroControls'
 import { MidiMappingEditor } from './MidiMappingEditor'
 import { AutomationEditor } from './AutomationEditor'
 import { AssetBrowser } from './AssetBrowser'
+import { QualityControls } from './QualityControls'
 
 const GROUPS: ParamGroup[] = ['machine', 'effects', 'camera', 'audio', 'auto', 'punch', 'hud', 'background']
 
@@ -28,10 +29,37 @@ function isEditingText(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && target.type !== 'range'
 }
 
+/** Transport readout. Owns its own 5 Hz refresh: the tick used to live in
+ *  Panel and re-rendered the ENTIRE panel tree (library list, pads, editors)
+ *  five times a second, competing with the render loop for main-thread time. */
+function TransportRow() {
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((n) => n + 1), 200)
+    return () => window.clearInterval(id)
+  }, [])
+  const status = transport.status()
+  return (
+    <div className="rec-row" data-tick={tick}>
+      <button
+        className="tap-btn"
+        title="Tap tempo (median of recent taps)"
+        onClick={() => { transport.tap(); setTick((n) => n + 1) }}
+      >Tap</button>
+      <span className="transport-readout" title="Transport: BPM · source · status">
+        {Math.round(status.bpm)} BPM · {status.source}{status.source === 'midi' ? ` · ${status.syncStatus}` : ''}
+      </span>
+      <button
+        title={status.running ? 'Stop (holds beat position)' : 'Start from beat 0'}
+        onClick={() => { if (transport.status().running) transport.stop(); else transport.start(); setTick((n) => n + 1) }}
+      >{status.running ? '■' : '▶'}</button>
+    </div>
+  )
+}
+
 /** Control overlay: audio source, recording, group tabs, param sliders, keys. */
 export function Panel() {
   const [visible, setVisible] = useState(true)
-  const [tick, setTick] = useState(0)
   const [tab, setTab] = useState<ParamGroup>('machine')
   const [source, setSource] = useState('none')
   const [error, setError] = useState<string | null>(null)
@@ -42,12 +70,6 @@ export function Panel() {
   const [format, setFormat] = useState<RecFormat>('webm')
   const midiSupported = useMidiStore((s) => s.supported)
   const learning = useMidiStore((s) => s.learning)
-
-  // Transport readout refresh (low rate — display only, not per-frame).
-  useEffect(() => {
-    const id = window.setInterval(() => setTick((n) => n + 1), 200)
-    return () => window.clearInterval(id)
-  }, [])
 
   // Enumerate inputs on mount. Labels stay empty until the first startMic
   // grants permission, so show a positional placeholder until then.
@@ -71,6 +93,14 @@ export function Panel() {
   }
 
   const onDeviceChange = (v: string) => {
+    if (v === 'demo') {
+      setError(null)
+      audioEngine.startDemo(() => transport.status().bpm).then(
+        () => { setSource('demo beat'); setDeviceId(undefined) },
+        (e: Error) => setError(e.message),
+      )
+      return
+    }
     if (v === 'off') {
       audioEngine.stop()
       setSource('none')
@@ -81,7 +111,7 @@ export function Panel() {
     }
   }
 
-  const selectValue = audioEngine.source !== 'mic' ? 'off' : deviceId ?? ''
+  const selectValue = audioEngine.source === 'demo' ? 'demo' : audioEngine.source !== 'mic' ? 'off' : deviceId ?? ''
 
   const toggleRec = async () => {
     const canvas = document.querySelector('canvas')
@@ -144,6 +174,7 @@ export function Panel() {
           aria-label="Audio input device"
         >
           <option value="off">— input off —</option>
+          <option value="demo">Demo beat (tempo)</option>
           <option value="">Default input</option>
           {inputs.map((d, i) => (
             <option key={d.deviceId} value={d.deviceId}>
@@ -166,20 +197,7 @@ export function Panel() {
         </label>
         <span className="source">{source}</span>
       </div>
-      <div className="rec-row" data-tick={tick}>
-        <button
-          className="tap-btn"
-          title="Tap tempo (median of recent taps)"
-          onClick={() => { transport.tap(); setTick((n) => n + 1) }}
-        >Tap</button>
-        <span className="transport-readout" title="Transport: BPM · source · status">
-          {Math.round(transport.status().bpm)} BPM · {transport.status().source}{transport.status().source === 'midi' ? ` · ${transport.status().syncStatus}` : ''}
-        </span>
-        <button
-          title={transport.status().running ? 'Stop (holds beat position)' : 'Start from beat 0'}
-          onClick={() => { if (transport.status().running) transport.stop(); else transport.start(); setTick((n) => n + 1) }}
-        >{transport.status().running ? '■' : '▶'}</button>
-      </div>
+      <TransportRow />
       <div className="rec-row">
         <button className={recording ? 'rec-btn rec-on' : 'rec-btn'} onClick={toggleRec}>
           {recording ? '● STOP' : '● REC'}
@@ -197,6 +215,7 @@ export function Panel() {
         </select>
         <span className="rec-hint">{transcoding ? 'transcoding to MP4…' : recording ? 'recording 60fps…' : '60fps · canvas res'}</span>
       </div>
+      <QualityControls />
       {error && <div className="error">{error}</div>}
       {learning && <div className="learn-hint">Move a MIDI control to assign…</div>}
       <PerformancePanel />

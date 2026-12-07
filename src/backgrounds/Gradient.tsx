@@ -3,7 +3,7 @@
 // camera angle. Params: density softens the horizon band, speed drifts the
 // mix point, scale biases it up/down. depth is unused (flat backdrop).
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioBoost, type KindProps } from './common'
 
@@ -73,7 +73,7 @@ export function Gradient({ density, speed, scale, colors }: KindProps) {
   }, [material, density, scale])
 
   const phase = useRef(0)
-  useFrame((_, delta) => {
+  useDeckFrame((_, delta) => {
     // Integrate phase instead of using absolute time so speed edits never
     // jump the band; frame-rate independent by construction.
     phase.current += delta * speed * 0.5 * audioBoost(speed)

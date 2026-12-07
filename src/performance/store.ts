@@ -217,7 +217,7 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
       const state = get()
       if (state.transition) {
         const { kind, start, duration, token } = state.transition
-        const p = Math.min(1, (now - start) / duration)
+        const p = Math.min(1, Math.max(0, (now - start) / duration))
         let mix = 0
         let dip = 0
         if (kind === 'crossfade') {

@@ -1,10 +1,11 @@
-import { computeRms, bandLevel, SpectralFlux } from './features'
+import { computeRms, bandLevel, SpectralFlux, spectrumBins } from './features'
 import { audioFrame } from './frame'
+import { startDemoBeat, type DemoBeat } from './demo'
 import { BAND_DEFS } from './bands'
 import { effectiveValue } from '../control/store'
 import { decayFrame } from './frame'
 
-export type AudioSource = 'mic' | 'file' | 'none'
+export type AudioSource = 'mic' | 'file' | 'demo' | 'none'
 
 /**
  * Owns the AudioContext, input source and AnalyserNode.
@@ -17,6 +18,7 @@ export class AudioEngine {
   private sourceNode: AudioNode | null = null
   private micStream: MediaStream | null = null
   private fileEl: HTMLAudioElement | null = null
+  private demo: DemoBeat | null = null
   private objectUrl: string | null = null
   private flux: SpectralFlux | null = null
   private recDest: MediaStreamAudioDestinationNode | null = null
@@ -61,6 +63,8 @@ export class AudioEngine {
       this.fileEl.pause()
       this.fileEl = null
     }
+    this.demo?.stop()
+    this.demo = null
     // Revoke the blob URL so repeated file loads don't leak object URLs.
     if (this.objectUrl) {
       URL.revokeObjectURL(this.objectUrl)
@@ -134,12 +138,23 @@ export class AudioEngine {
     this.source = 'file'
   }
 
+  /** Built-in demo beat at the transport tempo (audible, like file playback). */
+  async startDemo(bpm: () => number): Promise<void> {
+    const ctx = this.ensureContext()
+    await ctx.resume()
+    this.disconnectSource()
+    this.demo = startDemoBeat(ctx, this.gainNode!, bpm)
+    this.gainNode!.connect(ctx.destination)
+    this.source = 'demo'
+  }
+
   stop(): void {
     // disconnectSource resets the gain graph and tears down the active source.
     this.disconnectSource()
   }
 
   private lastTime: number | null = null
+  private readonly spectrumScratch = new Float32Array(audioFrame.spectrum.length)
   private lastOnsetId = 0
 
   /** Refresh the shared audioFrame. Call once per render frame. */
@@ -175,6 +190,9 @@ export class AudioEngine {
       const def = BAND_DEFS[i]
       bands[i] = follow(bands[i], bandLevel(mags, sr, fft, def.fromHz, def.toHz))
     }
+    spectrumBins(mags, sr, fft, this.spectrumScratch)
+    const spectrum = audioFrame.spectrum
+    for (let i = 0; i < spectrum.length; i++) spectrum[i] = follow(spectrum[i], this.spectrumScratch[i])
 
     const { onset } = this.flux!.update(mags, effectiveValue('audio.onsetSense'))
     audioFrame.onset = onset

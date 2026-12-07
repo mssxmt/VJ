@@ -5,7 +5,7 @@
 // the frame loop, so dragging it morphs instead of rebuilding). Rings
 // alternate primary/secondary via instance colors.
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { createRng } from '../lib/random'
 import { audioBoost, type KindProps } from './common'
@@ -84,7 +84,7 @@ export function Tunnel({ density, speed, depth, scale, colors }: KindProps) {
   }, [mesh, count, primary, secondary])
 
   const phase = useRef(0)
-  useFrame((_, delta) => {
+  useDeckFrame((_, delta) => {
     const extent = THREE.MathUtils.lerp(48, 200, depth)
     phase.current += delta * speed * 10 * audioBoost(speed)
     applyRings(mesh, jitter, scale, extent, phase.current)

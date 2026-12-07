@@ -43,6 +43,11 @@ export interface DeckRuntime {
   hudSurface(): HudSurface
   /** Punch-in envelope (0-1) advanced by this deck's <Punch> component. */
   punch: { value: number }
+  /** Set by the compositor at frame start: false while this deck is not
+   *  part of the program mix, so its per-frame work (HUD paint, particle
+   *  integration, part animation) is skipped instead of burning CPU for an
+   *  invisible picture. */
+  active: { value: boolean }
 }
 
 /** 1x1 transparent placeholder so the overlay shader binds a valid sampler
@@ -102,6 +107,7 @@ export function createLiveDeckRuntime(): DeckRuntime {
       return liveSurface()
     },
     punch: { value: 0 },
+    active: { value: true },
   }
 }
 
@@ -155,6 +161,7 @@ export function createSnapshotDeckRuntime(): DeckRuntime {
       return surface
     },
     punch: { value: 0 },
+    active: { value: false },
     /** Load a scene onto this deck (performance store only). */
     __load(scene: SceneDocument) {
       base = { ...scene.values }

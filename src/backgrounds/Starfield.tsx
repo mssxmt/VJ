@@ -5,7 +5,7 @@
 // (LineBasic/PointsMaterial offer no per-point alpha without a shader) plus
 // per-point primary/secondary color mixing baked at build.
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { createRng } from '../lib/random'
 import { audioBoost, type KindProps } from './common'
@@ -98,7 +98,7 @@ export function Starfield({ density, speed, depth, scale, colors }: KindProps) {
   }, [material, scale])
 
   const points = useRef<THREE.Points>(null!)
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     points.current.rotation.y += delta * (0.01 + speed * 0.06) * audioBoost(speed)
     const twinkle = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 1.3)
     // (audioBoost - 1) is the speed-gated onset surge, scaled up for

@@ -5,7 +5,7 @@
 // tree to world space so scatter throws each part along its OWN escape vector.
 // Core stays anchored as the center parts fly from.
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {
@@ -409,7 +409,7 @@ export function MachineObject() {
   )
   const writeIdx = useRef(0)
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const reactivity = deck.read('machine.reactivity')
 
     if (config.pattern === 'machine') {

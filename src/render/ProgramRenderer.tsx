@@ -1,14 +1,17 @@
 // Program compositor: the single render owner (renderPriority 1 disables
-// R3F's automatic screen render). Each frame it pumps the transition state,
-// renders only the decks the mix actually needs (single deck at the fader
-// endpoints — the idle cost matches the pre-P07 app), warms deck B while a
-// take is pending, and composites A/B + dip + blackout to the screen.
+// R3F's automatic screen render). A priority -1 hook pumps the transition
+// state and marks which decks are live BEFORE any deck content animates;
+// the priority-1 hook renders only the decks the mix needs (single deck at
+// the fader endpoints — the idle cost matches the pre-two-deck app), warms
+// deck B while a take is pending, and composites A/B + dip + blackout.
 import { useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { DeckPipeline } from './DeckPipeline'
 import { DeckScene } from './DeckScene'
 import { createLiveDeckRuntime, createSnapshotDeckRuntime } from './DeckContext'
+import { msaaSamples } from './quality'
+import { useQualityStore } from './qualityStore'
 import { usePerformanceStore } from '../performance/store'
 import type { SceneDocument } from '../scenes/types'
 
@@ -42,13 +45,20 @@ function snapshotRuntimeWithLoad(): ReturnType<typeof createSnapshotDeckRuntime>
   return createSnapshotDeckRuntime() as never
 }
 
+/** Transition clock. The quantized-take reservation starts transitions with
+ *  performance.now(); pumping with R3F's clock (a different origin) made the
+ *  first part of every quantized crossfade run at NEGATIVE mix. */
+function nowSeconds(): number {
+  return performance.now() / 1000
+}
+
 export function ProgramRenderer() {
   const gl = useThree((s) => s.gl)
-  // R3F reports canvas resizes through `size`; without this subscription a
-  // window resize / fullscreen toggle left the deck buffers and camera
-  // aspects stale — the composite then stretched old-aspect frames into the
-  // new canvas (the 'squashed picture' bug).
+  // R3F reports canvas resizes through `size` and DPR changes through
+  // `viewport.dpr` (the ResolutionManager budgets it); both re-size the decks.
   const size = useThree((s) => s.size)
+  const dpr = useThree((s) => s.viewport.dpr)
+  const contextEpoch = useQualityStore((s) => s.contextEpoch)
   const deckA = useMemo(() => createLiveDeckRuntime(), [])
   const deckB = useMemo(snapshotRuntimeWithLoad, [])
   const sceneA = useMemo(() => new THREE.Scene(), [])
@@ -81,27 +91,44 @@ export function ProgramRenderer() {
     return { scene, camera, material, geometry }
   }, [])
 
+  // Lifetime ONLY. Disposal used to live in the resize effect's cleanup, so
+  // every window resize / fullscreen toggle disposed both pipelines and the
+  // program went permanently black.
   useEffect(() => {
-    const resize = () => {
-      const buf = gl.getDrawingBufferSize(new THREE.Vector2())
-      pipelineA.resize()
-      pipelineB.resize()
-      cameraA.aspect = buf.width / buf.height
-      cameraB.aspect = buf.width / buf.height
-      cameraA.updateProjectionMatrix()
-      cameraB.updateProjectionMatrix()
-    }
-    resize()
-    gl.domElement.addEventListener('webglcontextrestored', resize)
     return () => {
-      gl.domElement.removeEventListener('webglcontextrestored', resize)
       pipelineA.dispose()
       pipelineB.dispose()
       composite.geometry.dispose()
       composite.material.dispose()
     }
-    // `size` re-runs this on every window/fullscreen resize.
-  }, [gl, size, pipelineA, pipelineB, cameraA, cameraB, composite])
+  }, [pipelineA, pipelineB, composite])
+
+  useEffect(() => {
+    const buf = gl.getDrawingBufferSize(new THREE.Vector2())
+    const samples = msaaSamples(buf.width * buf.height)
+    pipelineA.resize(samples)
+    pipelineB.resize(samples)
+    const aspect = size.width / Math.max(1, size.height)
+    cameraA.aspect = aspect
+    cameraB.aspect = aspect
+    cameraA.updateProjectionMatrix()
+    cameraB.updateProjectionMatrix()
+    useQualityStore.setState({ renderSize: [buf.width, buf.height], samples })
+  }, [gl, size, dpr, contextEpoch, pipelineA, pipelineB, cameraA, cameraB])
+
+  // GPU context lifecycle: three already preventDefault()s the loss so the
+  // browser may restore; we surface it and let GPU-side caches rebuild.
+  useEffect(() => {
+    const canvas = gl.domElement
+    const lost = () => useQualityStore.setState({ contextLost: true })
+    const restored = () => useQualityStore.setState((s) => ({ contextLost: false, contextEpoch: s.contextEpoch + 1 }))
+    canvas.addEventListener('webglcontextlost', lost)
+    canvas.addEventListener('webglcontextrestored', restored)
+    return () => {
+      canvas.removeEventListener('webglcontextlost', lost)
+      canvas.removeEventListener('webglcontextrestored', restored)
+    }
+  }, [gl])
 
   // Load deck B whenever the performance store arms a new take.
   useEffect(() => {
@@ -114,18 +141,26 @@ export function ProgramRenderer() {
     return unsubscribe
   }, [deckB])
 
+  // Frame start: advance the transition, then decide which decks are live
+  // so every priority-0 deck callback this frame sees the right flag.
+  useFrame(() => {
+    const performance = usePerformanceStore.getState()
+    performance.pump(nowSeconds())
+    const out = performance.output
+    const warming = performance.loading && !performance.ready
+    deckA.active.value = true
+    deckB.active.value = out.mix > 0.001 || out.dip > 0.001 || warming
+  }, -1)
+
   useFrame((state, delta) => {
     const performance = usePerformanceStore.getState()
-    performance.pump(state.clock.elapsedTime)
     const out = performance.output
-    const needsB = out.mix > 0.001 || out.dip > 0.001
     const warming = performance.loading && !performance.ready
+    const dt = Math.min(delta, 0.05)
 
-    // Only the decks the mix needs — at the endpoints this is exactly one,
-    // matching the pre-two-deck render cost.
-    pipelineA.render(deckA, Math.min(delta, 0.05), state.clock.elapsedTime)
-    if (needsB || warming) {
-      pipelineB.render(deckB, Math.min(delta, 0.05), state.clock.elapsedTime)
+    pipelineA.render(deckA, dt, state.clock.elapsedTime)
+    if (deckB.active.value) {
+      pipelineB.render(deckB, dt, state.clock.elapsedTime)
       if (warming) performance.markReady()
     }
 
