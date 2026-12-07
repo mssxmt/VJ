@@ -98,6 +98,20 @@ function presetId(worldIndex: number, roleIndex: number): string {
   return `${w}a-${r}b-4000-8000-00000000c0de`
 }
 
+const PRESET_SCENE_ID = /^[0-9a-f]{7}a-[0-9a-f]{3}b-4000-8000-00000000c0de$/
+
+/** True for ids the preset builder produces — shipped or since retired.
+ *  Scenes users add to the presets project carry random v4 ids instead. */
+export function isPresetSceneId(id: string): boolean {
+  return PRESET_SCENE_ID.test(id)
+}
+
+/** Fixed-width like presetId: a variable-width hex field overflowed its UUID
+ *  group at the 16th world. All roles of a world share it. */
+export function presetLayerId(worldIndex: number): string {
+  return `${worldIndex.toString(16).padStart(7, '0')}c-0000-4000-8000-00000000a1a0`
+}
+
 function worldLayer(world: WorldDef, role: RoleId, worldIndex: number): SecondaryLayer[] {
   if (!world.layer) return []
   const layer = world.layer
@@ -117,7 +131,7 @@ function worldLayer(world: WorldDef, role: RoleId, worldIndex: number): Secondar
     if ('speed' in params) params.speed = params.speed * 0.3
   }
   return [{
-    id: `bbbbbb0${(worldIndex + 1).toString(16).padStart(1, '0')}-000${(worldIndex + 1).toString(16)}-4000-8000-00000a0aa0a${(worldIndex + 1).toString(16)}`,
+    id: presetLayerId(worldIndex),
     enabled: true,
     kind: layer.kind,
     seed: world.seed % 10000,

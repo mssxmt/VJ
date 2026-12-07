@@ -3,6 +3,7 @@ import { useSceneStore } from '../scenes/store'
 import { dispatch } from '../control/commands'
 import { MAX_IMPORT_BYTES } from '../scenes/schema'
 import { SCENE_DRAG_TYPE } from './dragTypes'
+import { isReadOnlyScene } from '../presets'
 
 function confirmDiscard(): boolean {
   return !useSceneStore.getState().dirty
@@ -21,6 +22,7 @@ export function SceneLibrary() {
   const project = state.workspace?.projects.find((item) => item.id === state.workspace?.activeProjectId)
   const draft = state.draft
   const selected = project?.scenes.find((scene) => scene.id === state.workspace?.selectedSceneId)
+  const readOnly = !!project && !!selected && isReadOnlyScene(project, selected.id)
   const playing = project?.scenes.find((scene) => scene.id === project.activeSceneId)
   const unavailable = state.status !== 'ready' || state.busy || readingFile || !!state.pendingRecovery
   const search = query.trim().toLocaleLowerCase()
@@ -212,7 +214,7 @@ export function SceneLibrary() {
                 </label>
                 <label className="scene-check"><input type="checkbox" checked={draft.favorite} onChange={(event) => state.updateDraft({ favorite: event.target.checked })} />Favorite</label>
                 <div className="scene-actions">
-                  <button disabled={!state.dirty} onClick={() => void state.save()}>Save Draft</button>
+                  <button disabled={!state.dirty || readOnly} title={readOnly ? 'Shipped presets are read-only — Save as… keeps your edits as a new scene' : undefined} onClick={() => void state.save()}>Save Draft</button>
                   <button onClick={() => {
                     const name = window.prompt('Save Draft as a new scene:', `${draft.name} copy`)
                     if (name !== null) void state.saveAs(name)
@@ -226,14 +228,15 @@ export function SceneLibrary() {
                     if (!state.dirty || window.confirm('Replace Draft parameters with Live base values? You can Undo this capture.')) state.captureLive()
                   }}>Capture live</button>
                   <button
-                    disabled={!selected || selected.id === project.activeSceneId}
-                    title={selected?.id === project.activeSceneId ? 'Cut another saved scene before deleting this playing scene' : 'Delete saved scene; Undo delete is available'}
+                    disabled={!selected || selected.id === project.activeSceneId || readOnly}
+                    title={readOnly ? 'Shipped presets cannot be deleted' : selected?.id === project.activeSceneId ? 'Cut another saved scene before deleting this playing scene' : 'Delete saved scene; Undo delete is available'}
                     onClick={() => {
                       if (selected && window.confirm(`Delete saved scene “${selected.name}”${state.dirty ? ' and discard its unsaved Draft' : ''}?`)) void state.deleteScene(selected.id, true)
                     }}
                   >Delete</button>
                 </div>
                 {selected?.id === project.activeSceneId && <small>Playing scene protected: Cut another scene before deleting.</small>}
+                {readOnly && <small>Shipped preset: Save as… keeps your edits as your own scene.</small>}
               </fieldset>
             </details>
           )}

@@ -5,7 +5,7 @@ import { applySceneLook, sameLook } from './look'
 import { createScene as newScene, createWorkspace } from './defaults'
 import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
 import { exportProjectArchive, importProjectArchive } from '../assets/archive'
-import { withPresets } from '../presets'
+import { isReadOnlyScene, withPresets } from '../presets'
 import { AllDomainsLockedError, generateCandidates, randomizeScene, type RandomizeMode, type SceneCandidate } from './randomize'
 import { MAX_IMPORT_BYTES, parseProject, parseScene, parseWorkspace } from './schema'
 import { sceneRepository } from './repository'
@@ -435,7 +435,7 @@ export function createSceneStore(
         try {
           const state = idle()
           const project = currentProject(state.workspace)
-          if (project.builtin === true) {
+          if (isReadOnlyScene(project, state.draft.id)) {
             throw new Error('Presets are read-only — use "Duplicate saved" to edit your own copy')
           }
           const draftAtStart = state.draft
@@ -477,13 +477,17 @@ export function createSceneStore(
           allowDiscard(discard)
           const project = currentProject(state.workspace)
           if (project.activeSceneId === id) throw new Error('The playing scene cannot be deleted')
+          // A deleted preset would come back on the next load, but its pads would not.
+          if (isReadOnlyScene(project, id)) throw new Error('Presets are read-only and cannot be deleted')
           const deleted = sceneIn(project, id)
           const index = project.scenes.indexOf(deleted)
           const nextProject = { ...project, scenes: project.scenes.filter((scene) => scene.id !== id), updatedAt: new Date().toISOString() }
           const selectedSceneId = state.workspace.selectedSceneId === id ? project.activeSceneId : state.workspace.selectedSceneId
+          // Imports keep scene ids, so another project may still resolve these pads.
+          const heldElsewhere = state.workspace.projects.some((p) => p.id !== project.id && p.scenes.some((scene) => scene.id === id))
           const pads: [number, number][] = []
           const banks = state.workspace.setlist.banks.map((bank, b) => bank.map((slot, s) => {
-            if (slot !== id) return slot
+            if (slot !== id || heldElsewhere) return slot
             pads.push([b, s])
             return null
           }))

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 // static imports for the scale test (no dynamic import in source)
-import { buildAllPresets, buildPreset, ROLES } from './scenes'
+import { buildAllPresets, buildPreset, isPresetSceneId, presetLayerId, ROLES } from './scenes'
 import { WORLDS } from './worlds'
 import { PATTERNS } from '../machine/patterns'
 import { SECONDARY_LAYER_KINDS } from '../visuals/registry'
@@ -24,6 +24,14 @@ describe('preset scenes', () => {
   it('keeps the original preset ids stable so stored pads still resolve', () => {
     // world 3 / role 4 was shipped before worlds were appended
     expect(buildPreset(3, 4).id).toBe('0000003a-004b-4000-8000-00000000c0de')
+    expect(isPresetSceneId(buildPreset(3, 4).id)).toBe(true)
+    expect(isPresetSceneId(crypto.randomUUID())).toBe(false)
+  })
+
+  it('keeps layer ids valid UUIDs for worlds far beyond the current count', () => {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    for (const index of [0, 14, 15, 16, 255, 4095]) expect(presetLayerId(index)).toMatch(uuid)
+    expect(new Set([0, 15, 16, 255].map(presetLayerId)).size).toBe(4)
   })
 
   it('is deterministic: the same indices build the identical document', () => {
@@ -129,7 +137,8 @@ describe('preset project refresh', () => {
   it('falls back to the first preset when the selected one no longer ships', () => {
     const seeded = withPresets(createWorkspace())
     const presets = seeded.projects.find((p) => p.id === PRESET_PROJECT_ID)!
-    const ghost = { ...presets.scenes[0]!, id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', name: 'Retired' }
+    // A preset-shaped id this build no longer produces (world 0xfff).
+    const ghost = { ...presets.scenes[0]!, id: '0000fffa-000b-4000-8000-00000000c0de', name: 'Retired' }
     const workspace = {
       ...seeded,
       activeProjectId: PRESET_PROJECT_ID,
@@ -142,6 +151,27 @@ describe('preset project refresh', () => {
     expect(fresh.activeSceneId).toBe(fresh.scenes[0]!.id)
     expect(refreshed.selectedSceneId).toBe(fresh.scenes[0]!.id)
     expect(refreshed.recovery).toBeNull()
+    expect(() => parseWorkspace(refreshed)).not.toThrow()
+  })
+
+  it("keeps the user's own scenes saved into the presets project", () => {
+    const seeded = withPresets(createWorkspace())
+    const presets = seeded.projects.find((p) => p.id === PRESET_PROJECT_ID)!
+    const mine = { ...presets.scenes[5]!, id: crypto.randomUUID(), name: 'My copy' }
+    const workspace = {
+      ...seeded,
+      activeProjectId: PRESET_PROJECT_ID,
+      selectedSceneId: mine.id,
+      projects: seeded.projects.map((p) => (p.id === PRESET_PROJECT_ID ? { ...p, scenes: [...p.scenes, mine], activeSceneId: mine.id } : p)),
+      recovery: { projectId: PRESET_PROJECT_ID, scene: { ...mine, name: 'My copy (editing)' } },
+    }
+    const refreshed = withPresets(workspace)
+    const fresh = refreshed.projects.find((p) => p.id === PRESET_PROJECT_ID)!
+    expect(fresh.scenes.at(-1)).toEqual(mine)
+    expect(fresh.scenes).toHaveLength(WORLDS.length * ROLES.length + 1)
+    expect(fresh.activeSceneId).toBe(mine.id)
+    expect(refreshed.selectedSceneId).toBe(mine.id)
+    expect(refreshed.recovery?.scene.name).toBe('My copy (editing)')
     expect(() => parseWorkspace(refreshed)).not.toThrow()
   })
 })

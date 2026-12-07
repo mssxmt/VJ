@@ -5,6 +5,7 @@ import { usePerformanceStore } from '../performance/store'
 import { dispatch } from '../control/commands'
 import { createSceneStore, currentProject, useSceneStore } from './store'
 import type { SceneRepository, WorkspaceDocument } from './types'
+import { PRESET_PROJECT_ID, buildPresetProject } from '../presets'
 
 class MemoryRepository implements SceneRepository {
   saved: WorkspaceDocument | null = null
@@ -264,6 +265,53 @@ describe('scene editing and persistence', () => {
     expect(restored[0][0]).toBe(doomed.id)
     expect(restored[5][9]).toBe(playing.id)
     expect(repository.saved!.setlist.banks[0][0]).toBe(doomed.id)
+  })
+
+  it('deleting a scene keeps the pads when another project still holds the same scene id', async () => {
+    const { store } = await setup()
+    const playing = store.getState().draft!
+    await store.getState().duplicateScene(playing.id)
+    const shared = store.getState().draft!
+    // A re-imported project keeps its scene ids, so both projects hold `shared`.
+    await store.getState().importProject(store.getState().exportProject(), true)
+    const banks = Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null))
+    banks[0][0] = shared.id
+    await store.getState().persistSetlist(banks)
+
+    await store.getState().deleteScene(shared.id)
+    expect(store.getState().error).toBeNull()
+    expect(currentProject(store.getState().workspace!).scenes.some((s) => s.id === shared.id)).toBe(false)
+    expect(store.getState().workspace!.setlist.banks[0][0]).toBe(shared.id)
+  })
+
+  it('a copy made while browsing the presets can be saved and survives a reload; shipped presets stay read-only', async () => {
+    const { repository, store } = await setup()
+    store.getState().selectProject(PRESET_PROJECT_ID, true)
+    const presets = currentProject(store.getState().workspace!)
+    const shipped = presets.scenes[1]!
+    await store.getState().duplicateScene(shipped.id)
+    const copy = store.getState().draft!
+    store.getState().setDraftParam('machine.seed', 701)
+    await store.getState().save()
+    expect(store.getState().error).toBeNull()
+
+    const restarted = createSceneStore(repository)
+    await restarted.getState().initialize()
+    const reloaded = restarted.getState().workspace!.projects.find((p) => p.id === PRESET_PROJECT_ID)!
+    expect(reloaded.scenes.find((s) => s.id === copy.id)?.values['machine.seed']).toBe(701)
+    expect(reloaded.scenes.filter((s) => s.id !== copy.id)).toEqual(buildPresetProject().scenes)
+
+    const banks = Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null))
+    banks[0][0] = shipped.id
+    await restarted.getState().persistSetlist(banks)
+    await restarted.getState().deleteScene(shipped.id)
+    expect(restarted.getState().error).toMatch(/read-only/)
+    expect(restarted.getState().workspace!.setlist.banks[0][0]).toBe(shipped.id)
+    restarted.getState().clearError()
+    restarted.getState().selectScene(shipped.id, true)
+    restarted.getState().setDraftParam('machine.seed', 702)
+    await restarted.getState().save()
+    expect(restarted.getState().error).toMatch(/read-only/)
   })
 
   it('keeps saved revisions increasing after undoing across a previous Save', async () => {
