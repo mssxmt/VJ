@@ -9,7 +9,7 @@ import {
   type BindingTarget, type MidiBinding, type MidiMsg,
 } from './mapping'
 import { dispatch } from '../control/commands'
-import { findParam, clamp01ToRange, nextPressValue, rangeTo01 } from '../control/params'
+import { findParam, clamp01ToRange, nextPressValue, rangeTo01, type ParamDef } from '../control/params'
 import { useParamStore } from '../control/store'
 import { useMacroStore } from '../control/macros'
 import { usePerformanceStore } from '../performance/store'
@@ -215,7 +215,7 @@ function handleMessage(
       if (now !== was) {
         if (binding.target.kind === 'param') {
           const def = findParam(binding.target.id)
-          if (def) {
+          if (def && ccToggleSteps(def, was, now)) {
             const value = nextPressValue(def, useParamStore.getState().values[def.id])
             dispatch({ type: 'parameter.set', id: def.id, value }, 'midi')
           }
@@ -239,11 +239,23 @@ function handleMessage(
   }
 }
 
-function defaultModeFor(target: BindingTarget, messageType: 'cc' | 'note'): MidiBinding['mode'] {
+/** Whether a CC toggle-mode threshold crossing steps the param. On/off
+ *  params follow every crossing (latching hardware sends 127 then 0); a
+ *  selector steps on the press only — stepping on the release too moved a
+ *  momentary button two patterns per press and skipped every odd one. */
+export function ccToggleSteps(def: ParamDef, was: boolean, now: boolean): boolean {
+  if (was === now) return false
+  return def.toggle === true || now
+}
+
+export function defaultModeFor(target: BindingTarget, messageType: 'cc' | 'note'): MidiBinding['mode'] {
   if (target.kind === 'punchHold' || target.kind === 'blackout') return 'momentary'
   if (target.kind === 'param') {
     const def = findParam(target.id)
     if (def?.toggle) return 'toggle'
+    // A pad on a selector (pattern, camera mode...) steps it; absolute would
+    // pick the value by velocity (127 always landed on the last pattern).
+    if (messageType === 'note' && def?.kind === 'integer') return 'toggle'
   }
   return messageType === 'note' && target.kind !== 'param' && target.kind !== 'macro' && target.kind !== 'crossfade'
     ? 'momentary'

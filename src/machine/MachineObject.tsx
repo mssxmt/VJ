@@ -529,7 +529,9 @@ export function MachineObject() {
     for (let g = 0; g < spin.groups.length; g++) {
       const sg = spin.groups[g]
       if (!sg) continue
-      spin.angle[g] += sg.rate * (0.35 + 1.6 * audioFrame.bands[sg.band]) * gain * d
+      // Wrapped: a float32 angle grows past 65536 rad within a long set and
+      // its step size then shows as jitter on fast rings.
+      spin.angle[g] = (spin.angle[g] + sg.rate * (0.35 + 1.6 * audioFrame.bands[sg.band]) * gain * d) % (Math.PI * 2)
       sg.matrix.makeRotationAxis(sg.axis, spin.angle[g])
     }
 

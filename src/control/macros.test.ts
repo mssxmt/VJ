@@ -78,8 +78,16 @@ describe('performance macros', () => {
     const scene = createScene('Guard')
     scene.macros[0].bindings = [{ paramId: 'audio.gain', min: 0, max: 2, invert: false }]
     expect(() => parseScene(scene)).toThrow(/continuous, non-global/)
-    scene.macros[0].bindings = [{ paramId: 'machine.pattern', min: 0, max: 1, invert: false }]
-    expect(() => parseScene(scene)).toThrow(/continuous, non-global/)
+  })
+
+  it('drops bindings to structural selectors so older projects still load', () => {
+    const scene = createScene('Legacy')
+    scene.macros[0].bindings = [
+      { paramId: 'machine.seed', min: 0, max: 1, invert: false },
+      { paramId: 'effects.bloom', min: 0, max: 2, invert: false },
+      { paramId: 'machine.pattern', min: 0, max: 1, invert: false },
+    ]
+    expect(parseScene(scene).macros[0].bindings.map((b) => b.paramId)).toEqual(['effects.bloom'])
   })
 })
 

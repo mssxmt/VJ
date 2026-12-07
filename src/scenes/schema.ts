@@ -130,15 +130,19 @@ function parseLighting(value: unknown): LightingConfig {
 }
 
 
-function parseMacroBinding(value: unknown, sceneIndex: string): MacroBinding {
+/** null = a binding to a structural selector, dropped on load. */
+function parseMacroBinding(value: unknown, sceneIndex: string): MacroBinding | null {
   const input = object(value, { paramId: true, min: true, max: true, invert: true }, `Scene macros${sceneIndex}.binding`)
   if (typeof input.paramId !== 'string') throw new Error('Macro binding paramId must be a string')
   const def = SCENE_PARAMS.find((p) => p.id === input.paramId)
-  // Structural selectors (pattern, seed, part count, symmetry) are discrete
-  // object identity, not knob ranges — the macro UI never offers them.
-  if (!def || def.scope === 'global' || def.kind === 'toggle' || (def.kind === 'integer' && def.structural)) {
+  if (!def || def.scope === 'global' || def.kind === 'toggle') {
     throw new Error(`Macro binding target must be a continuous, non-global param: ${String(input.paramId)}`)
   }
+  // Structural selectors (pattern, seed, part count, symmetry) are object
+  // identity — a knob on them regenerates the object every tick. The macro
+  // UI never offers them, but older hand-edited projects bound seed/parts:
+  // drop those bindings instead of refusing to load the whole project.
+  if (def.kind === 'integer' && def.structural) return null
   const min = num0to20(input.min, 'Macro binding min')
   const max = num0to20(input.max, 'Macro binding max')
   if (max < min) throw new Error('Macro binding max must be >= min')
@@ -153,7 +157,9 @@ function parseMacros(value: unknown): MacroDefinition[] {
     if (typeof input.name !== 'string' || input.name.length > 40) throw new Error('Macro names must be at most 40 characters')
     return {
       name: input.name,
-      bindings: array(input.bindings, 0, 16, `Scene macros[${index}].bindings`).map((b) => parseMacroBinding(b, `[${index}]`)),
+      bindings: array(input.bindings, 0, 16, `Scene macros[${index}].bindings`)
+        .map((b) => parseMacroBinding(b, `[${index}]`))
+        .filter((b): b is MacroBinding => b !== null),
     }
   })
 }
