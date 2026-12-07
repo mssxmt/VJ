@@ -3,6 +3,7 @@ import { createLiveDeckRuntime, createSnapshotDeckRuntime } from './DeckContext'
 import { createScene } from '../scenes/defaults'
 import { applySceneValues, resetParams, useParamStore, modulation } from '../control/store'
 import { useHoldStore } from '../control/holds'
+import { applySceneLook } from '../scenes/look'
 
 describe('live deck evaluation chain', () => {
   beforeEach(() => {
@@ -46,6 +47,26 @@ describe('deck runtime ownership', () => {
     expect(loads).toHaveLength(1)
     expect(looks).toHaveLength(1)
     expect(deck.valuesVersion()).toBeGreaterThan(0)
+  })
+
+  it('look() keeps its identity until the look changes, so a role switch with the same palette still re-renders layers', () => {
+    const live = createLiveDeckRuntime()
+    const intro = createScene('Intro')
+    intro.layers = [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', enabled: true, kind: 'spectrum', seed: 1, params: { bars: 24 }, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], material: 'emissive' }]
+    const drop = { ...intro, layers: [{ ...intro.layers[0]!, params: { bars: 48 } }] }
+    applySceneLook(intro)
+    const first = live.look()
+    expect(live.look()).toBe(first)
+    applySceneLook(drop)
+    expect(live.look()).not.toBe(first)
+    expect(live.look().layers[0]!.params.bars).toBe(48)
+
+    const snapshot = createSnapshotDeckRuntime() as ReturnType<typeof createSnapshotDeckRuntime> & { __load: (s: typeof intro) => void }
+    snapshot.__load(intro)
+    const loaded = snapshot.look()
+    expect(snapshot.look()).toBe(loaded)
+    snapshot.__load(drop)
+    expect(snapshot.look()).not.toBe(loaded)
   })
 
   it('keeps punch/tracking state independent between decks', () => {

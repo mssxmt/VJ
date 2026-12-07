@@ -35,14 +35,16 @@ const LAYER_COMPONENTS: Record<SecondaryLayerKind, (props: LayerVisualProps) => 
   primitives: Primitives, swarm: Swarm, ribbons: Ribbons, rings: Halo, spectrum: Spectrum, terrain: Terrain,
 }
 
-function lookKey(look: LookSnapshot): string {
-  return `${look.palette.main}|${look.lighting.keyIntensity}|${look.bgColors[0]}|${look.bgAssetId ?? ''}|${look.layers.map((l) => `${l.id}:${l.kind}`).join(',')}`
+// A hashed key (palette.main, keyIntensity, layer ids…) missed every other
+// field: roles of one world share all of those, so their layer params, key
+// colour and second background colour never reached the picture.
+function useDeckLook(deck: DeckRuntime): LookSnapshot {
+  return useSyncExternalStore(deck.onLookChange, deck.look, deck.look)
 }
 
 function DeckBackground() {
   const deck = useDeck()
-  useSyncExternalStore(deck.onLookChange, () => lookKey(deck.look()), () => '')
-  const look = deck.look()
+  const look = useDeckLook(deck)
   // Full range: clamping at 5 silently turned every image/video background
   // (kinds 6/7) into the starfield.
   const kind = BACKGROUND_KINDS[Math.min(BACKGROUND_KINDS.length - 1, Math.max(0, Math.round(deck.read('background.kind'))))]
@@ -56,9 +58,7 @@ function DeckBackground() {
 }
 
 function DeckLights() {
-  const deck = useDeck()
-  useSyncExternalStore(deck.onLookChange, () => lookKey(deck.look()), () => '')
-  const lighting = deck.look().lighting
+  const lighting = useDeckLook(useDeck()).lighting
   return (
     <>
       {/* Levels compensate for AGX tone mapping in the effect chain, which
@@ -71,9 +71,7 @@ function DeckLights() {
 }
 
 function DeckSecondaryLayers() {
-  const deck = useDeck()
-  useSyncExternalStore(deck.onLookChange, () => lookKey(deck.look()), () => '')
-  const look = deck.look()
+  const look = useDeckLook(useDeck())
   return (
     <>
       {look.layers.map((layer) => {
@@ -100,7 +98,6 @@ function DeckEnvironment({ scene }: { scene: THREE.Scene }) {
   // A restored GPU context has lost the PMREM render target's contents —
   // rebuilding on the epoch brings the chrome reflections back.
   const contextEpoch = useQualityStore((s) => s.contextEpoch)
-  useSyncExternalStore(deck.onLookChange, () => lookKey(deck.look()), () => '')
   useEffect(() => {
     // Dark chrome is unreadable without something to reflect. RoomEnvironment
     // ships inside three (no network fetch, unlike drei's HDRI presets).
@@ -149,6 +146,7 @@ function DeckCameraRig({ camera, interactive }: { camera: THREE.PerspectiveCamer
   const didReanchor = useRef(-1)
   const target = useMemo(() => new THREE.Vector3(), [])
   const spherical = useMemo(() => new THREE.Spherical(), [])
+  const offset = useMemo(() => new THREE.Vector3(), [])
 
   useDeckFrame((state, delta) => {
     const dt = Math.min(0.05, delta)
@@ -178,31 +176,36 @@ function DeckCameraRig({ camera, interactive }: { camera: THREE.PerspectiveCamer
       baseRadius.current = baseDist
     }
 
-    if (c) c.enabled = handheld
+    // One azimuth rate for every mode and both decks, per second of dt.
+    // OrbitControls' autoRotate is not used: it advances per update() call,
+    // and drei already calls update() every frame while the controls are
+    // enabled — a second call here spun deck A at 2x (4x on 120 Hz).
+    const spin = deck.read('camera.orbitSpeed') * ORBIT_RATE * pose.thetaRate * dt
+    if (c) {
+      c.enabled = handheld
+      c.autoRotate = false
+    }
     if (handheld) {
       // A camera born at the origin has a zero orbit radius — OrbitControls
       // cannot recover from that (it orbits AT the target). Seed a valid
       // spherical position once; controls own it afterwards.
       if (camera.position.lengthSq() < 1e-6) {
         camera.position.setFromSphericalCoords(baseDist, pose.phi, 0.6)
-        camera.lookAt(0, 0, 0)
       }
-      c.autoRotate = true
-      c.autoRotateSpeed = deck.read('camera.orbitSpeed') * 10
-      if (cut) {
-        camera.position.setFromSphericalCoords(baseRadius.current, 0.3 + rng() * 1.2, rng() * Math.PI * 2)
-        camera.lookAt(0, 0, 0)
-      }
-      c.update()
-      const r = camera.position.length()
-      if (r > 1e-6) camera.position.multiplyScalar((baseRadius.current * (1 - p * 0.9)) / r)
+      if (cut) camera.position.setFromSphericalCoords(baseRadius.current, 0.3 + rng() * 1.2, rng() * Math.PI * 2)
+      // The performer's drag/damping already landed in drei's update (priority
+      // -1); add the orbit and the radius on top of where that left the camera.
+      spherical.setFromVector3(offset.copy(camera.position).sub(c.target))
+      spherical.theta -= spin
+      spherical.radius = baseRadius.current * (1 - p * 0.9)
+      camera.position.setFromSpherical(spherical).add(c.target)
+      camera.lookAt(c.target)
       // Keep the programmatic azimuth in step so leaving Orbit does not jump.
-      theta.current = Math.atan2(camera.position.x, camera.position.z)
+      theta.current = spherical.theta
     } else {
-      // OrbitControls.update() would re-aim at the origin and auto-rotate on
-      // top of this pose, so it is not called while it is disabled.
-      if (c) c.autoRotate = false
-      theta.current -= deck.read('camera.orbitSpeed') * ORBIT_RATE * pose.thetaRate * dt
+      // OrbitControls.update() would re-aim at the origin on top of this
+      // pose, so drei skips it while the controls are disabled.
+      theta.current -= spin
       if (cut) theta.current += (rng() < 0.5 ? -1 : 1) * (0.6 + rng() * 1.2)
       target.set(pose.target[0], pose.target[1], pose.target[2])
       camera.position

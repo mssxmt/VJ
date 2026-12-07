@@ -17,9 +17,10 @@ export function cameraModeFromValue(value: number): CameraMode {
   return CAMERA_MODES[Math.min(CAMERA_MODES.length - 1, Math.max(0, i))]
 }
 
-/** rad/s per unit of camera.orbitSpeed — OrbitControls' autoRotateSpeed is
- *  orbitSpeed*10 "30 s per orbit" units, i.e. orbitSpeed*10*2pi/60. Both decks
- *  use it so a crossfade does not blend two cameras spinning at 10x apart. */
+/** rad/s per unit of camera.orbitSpeed: the pace the rig first had through
+ *  OrbitControls' autoRotate at 60 fps (orbitSpeed*10*2pi/60). Every mode on
+ *  both decks integrates it over dt, so a crossfade never blends two cameras
+ *  spinning at different rates. */
 export const ORBIT_RATE = (10 * 2 * Math.PI) / 60
 
 export interface CameraPose {

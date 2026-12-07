@@ -36,6 +36,8 @@ export interface DeckRuntime {
   /** Bumps when a scene is (re)loaded onto this deck — runtime re-anchors. */
   sceneEpoch(): number
   onSceneEpoch(cb: () => void): () => void
+  /** The same object until the look changes, so it is a valid
+   *  useSyncExternalStore snapshot as-is. */
   look(): LookSnapshot
   onLookChange(cb: () => void): () => void
   orientation: MachineOrientation
@@ -62,6 +64,8 @@ function clampToRange(id: string, value: number): number {
 /** Live-source deck (deck A / the "Live" surface): mirrors the global param
  *  store + AUTO modulation map + look store. */
 export function createLiveDeckRuntime(): DeckRuntime {
+  let lookSource: ReturnType<typeof useLookStore.getState> | null = null
+  let lookSnapshot: LookSnapshot | null = null
   return {
     // The FULL evaluation chain — scene base + macro offsets + AUTO
     // modulation + manual holds — drives the actual render. A plain
@@ -96,7 +100,11 @@ export function createLiveDeckRuntime(): DeckRuntime {
     },
     look() {
       const look = useLookStore.getState()
-      return { palette: look.palette, lighting: look.lighting, bgColors: look.bgColors, bgAssetId: look.bgAssetId, layers: look.layers }
+      if (look !== lookSource || !lookSnapshot) {
+        lookSource = look
+        lookSnapshot = { palette: look.palette, lighting: look.lighting, bgColors: look.bgColors, bgAssetId: look.bgAssetId, layers: look.layers }
+      }
+      return lookSnapshot
     },
     onLookChange(cb) {
       return useLookStore.subscribe(cb)
