@@ -24,9 +24,18 @@ describe('formatSeed', () => {
 })
 
 describe('formatPattern', () => {
-  it('maps pattern flag to app vocabulary', () => {
-    expect(formatPattern(false)).toBe('MCH')
-    expect(formatPattern(true)).toBe('ORG')
+  it('maps the machine.pattern index to its three-letter code', () => {
+    expect(formatPattern(0)).toBe('MCH')
+    expect(formatPattern(1)).toBe('ORG')
+    expect(formatPattern(2)).toBe('LAT')
+    expect(formatPattern(7)).toBe('VOX')
+  })
+
+  it('clamps out-of-range or fractional values onto a real pattern', () => {
+    expect(formatPattern(-3)).toBe('MCH')
+    expect(formatPattern(99)).toBe('VOX')
+    expect(formatPattern(4.4)).toBe('GYR')
+    expect(formatPattern(Number.NaN)).toBe('MCH')
   })
 })
 

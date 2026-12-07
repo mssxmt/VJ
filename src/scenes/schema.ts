@@ -134,7 +134,9 @@ function parseMacroBinding(value: unknown, sceneIndex: string): MacroBinding {
   const input = object(value, { paramId: true, min: true, max: true, invert: true }, `Scene macros${sceneIndex}.binding`)
   if (typeof input.paramId !== 'string') throw new Error('Macro binding paramId must be a string')
   const def = SCENE_PARAMS.find((p) => p.id === input.paramId)
-  if (!def || def.scope === 'global' || def.kind === 'toggle') {
+  // Structural selectors (pattern, seed, part count, symmetry) are discrete
+  // object identity, not knob ranges — the macro UI never offers them.
+  if (!def || def.scope === 'global' || def.kind === 'toggle' || (def.kind === 'integer' && def.structural)) {
     throw new Error(`Macro binding target must be a continuous, non-global param: ${String(input.paramId)}`)
   }
   const min = num0to20(input.min, 'Macro binding min')

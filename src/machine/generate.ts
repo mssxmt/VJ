@@ -1,5 +1,6 @@
 import { createRng, pick, range } from '../lib/random'
 import { BAND_COUNT } from '../audio/bands'
+import type { PatternId } from './patterns'
 
 export type PartType =
   | 'core'
@@ -20,9 +21,21 @@ export type PartType =
   | 'bulb'
   | 'stalk'
   | 'tendril'
+  // pattern vocabularies beyond machine/organism (see patternGenerators.ts)
+  | 'anchor' // invisible root: lets a grammar place every part freely
+  | 'node'
+  | 'rod'
+  | 'crystal'
+  | 'hoop'
+  | 'band'
+  | 'disc'
+  | 'plate'
+  | 'hexplate'
+  | 'vertebra'
+  | 'voxel'
 
-/** Live switch between the two rendered object patterns. */
-export type Pattern = 'machine' | 'organism'
+/** Live switch between the rendered object patterns (machine.pattern). */
+export type Pattern = PatternId
 
 /** Frequency-band index into BAND_DEFS (see src/audio/bands.ts). */
 export type Band = number
@@ -54,6 +67,20 @@ export interface MachinePart {
   /** Alternate local poses (index 0 = the original placement). Convulsions
    *  snap between these at runtime. Absent on the anchored root. */
   poses?: PartPose[]
+  /** Continuous orbit about the object origin (gyro rings + satellites).
+   *  Parts sharing a `group` turn together, driven by the group's band. */
+  spin?: { axis: [number, number, number]; rate: number; group: number }
+  /** Scatter direction override (unit vector); default is a seeded random
+   *  direction. Grammars use it so parts fly apart along their own logic —
+   *  radially for shards, sideways for stacked slices, axis-aligned voxels. */
+  escape?: [number, number, number]
+  /** Never scatters (structural spine / hub parts of a grammar). */
+  anchored?: boolean
+  /** Parts sharing a cohort scatter as one rigid block (same timing, speed
+   *  and escape): a lattice octant, a stack slice with its studs, a vertebra
+   *  with its ribs. Without it every part flies on its own clock and a
+   *  precise structure dissolves into confetti. */
+  cohort?: number
 }
 
 export interface MachineConfig {
@@ -188,6 +215,7 @@ export function generateMachine(config: MachineConfig): MachinePart {
 
   const root = makePart('core')
   root.scale = [1.2, 1.2, 1.2]
+  root.anchored = true
   const all: MachinePart[] = [root]
 
   while (all.length < config.partCount) {
@@ -241,6 +269,7 @@ export function generateOrganism(config: MachineConfig): MachinePart {
 
   const root = makePart('nucleus')
   root.scale = [1.0, 1.0, 1.0]
+  root.anchored = true
   const all: MachinePart[] = [root]
 
   while (all.length < config.partCount) {

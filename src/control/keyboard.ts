@@ -3,6 +3,7 @@
 // UI-only keys ('h' hide, 'f' fullscreen) stay in the UI layer.
 import { dispatch } from './commands'
 import { usePerformanceStore } from '../performance/store'
+import { PATTERN_COUNT } from '../machine/patterns'
 
 function slotLaunch(slot: number): boolean {
   const bank = usePerformanceStore.getState().currentBank
@@ -15,6 +16,13 @@ import { getParam } from './params'
 function toggleParam(id: string): boolean {
   const s = useParamStore.getState()
   return dispatch({ type: 'parameter.set', id, value: s.values[id] > 0 ? 0 : getParam(id).default || 1 }, 'keyboard').status === 'accepted'
+}
+
+/** Step machine.pattern through every pattern, wrapping at both ends. */
+function cyclePattern(step: number): boolean {
+  const current = Math.round(useParamStore.getState().values['machine.pattern'])
+  const value = (((current + step) % PATTERN_COUNT) + PATTERN_COUNT) % PATTERN_COUNT
+  return dispatch({ type: 'parameter.set', id: 'machine.pattern', value }, 'keyboard').status === 'accepted'
 }
 
 /** Handle a key press. Returns true if the key was consumed. */
@@ -36,7 +44,9 @@ export function handleKey(key: string): boolean {
     case 'e':
       return toggleParam('effects.empBeam')
     case 'p':
-      return toggleParam('machine.pattern')
+      return cyclePattern(1)
+    case 'P':
+      return cyclePattern(-1)
     case 't':
       return toggleParam('hud.visible')
     case 'o':

@@ -8,6 +8,7 @@ import { BACKGROUND_KINDS } from '../backgrounds/types'
 import { SECONDARY_LAYER_KINDS, defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
 import { createRng, hashString, pick } from '../lib/random'
 import type { LockDomain, SceneDocument, SecondaryLayer } from './types'
+import { PATTERN_LABEL, patternFromValue } from '../machine/patterns'
 
 export type RandomizeMode = 'variation' | 'remix' | 'newWorld'
 
@@ -71,7 +72,7 @@ function domainOf(id: string, group: string): LockDomain | null {
   if (group === 'background') return 'background'
   if (group === 'effects') return 'fx'
   if (group === 'machine') {
-    if (id === 'machine.visible' || id === 'machine.pattern') return null
+    if (id === 'machine.visible') return null
     if (id.startsWith('machine.spin')) return 'motion'
     return STRUCTURAL_OBJECT_PARAMS[id] === true ? 'object' : 'motion'
   }
@@ -79,7 +80,7 @@ function domainOf(id: string, group: string): LockDomain | null {
 }
 
 const STRUCTURAL_OBJECT_PARAMS: Record<string, true> = {
-  'machine.seed': true, 'machine.complexity': true, 'machine.partCount': true,
+  'machine.pattern': true, 'machine.seed': true, 'machine.complexity': true, 'machine.partCount': true,
   'machine.symmetry': true, 'machine.scaleSpread': true,
 }
 
@@ -114,6 +115,14 @@ function randomizeValues(
     if (!domain || !unlocked.has(domain)) continue
     const stream = rng(domain)
     const current = values[def.id]
+    if (def.id === 'machine.pattern') {
+      // The construction grammar IS the world's structure: only a new world
+      // re-picks it. Own stream so the pick never shifts other object draws.
+      if (mode === 'newWorld') {
+        values[def.id] = def.min + Math.floor(domainRng(seed, mode, 'object:pattern')() * (def.max - def.min + 1))
+      }
+      continue
+    }
     if (def.kind === 'toggle') {
       values[def.id] = mode === 'variation' ? current : flipToggle(stream, current, intensity)
     } else if (def.kind === 'integer' || def.step) {
@@ -257,6 +266,9 @@ export function generateCandidates(base: SceneDocument, mode: RandomizeMode, see
 /** Compact human summary of what a candidate changed (tray chip text). */
 export function candidateSummary(base: SceneDocument, candidate: SceneDocument): string {
   const parts: string[] = [`seed ${candidate.values['machine.seed']}`]
+  if (base.values['machine.pattern'] !== candidate.values['machine.pattern']) {
+    parts.unshift(PATTERN_LABEL[patternFromValue(candidate.values['machine.pattern'])])
+  }
   if (base.values['background.kind'] !== candidate.values['background.kind']) {
     parts.push(`${BACKGROUND_KINDS[Math.round(candidate.values['background.kind'])]} bg`)
   }

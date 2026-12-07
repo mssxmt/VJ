@@ -3,6 +3,7 @@ import { createScene } from './defaults'
 import { parseScene } from './schema'
 import { AllDomainsLockedError, LOCK_DOMAINS, candidateSummary, generateCandidates, randomizeScene } from './randomize'
 import type { LockDomain } from './types'
+import { PATTERN_COUNT } from '../machine/patterns'
 import type { SceneDocument } from './types'
 
 function baseScene(overrides: Partial<SceneDocument['randomization']> = {}): SceneDocument {
@@ -60,8 +61,25 @@ describe('randomizeScene', () => {
     expect(rolled.values['audio.gain']).toBe(scene.values['audio.gain'])
     expect(rolled.values['auto.master']).toBe(scene.values['auto.master'])
     expect(rolled.values['hud.visible']).toBe(scene.values['hud.visible'])
-    expect(rolled.values['machine.pattern']).toBe(scene.values['machine.pattern'])
     expect(rolled.values['machine.visible']).toBe(scene.values['machine.visible'])
+  })
+
+  it('re-picks the object pattern only for a new world', () => {
+    const scene = baseScene()
+    scene.values['machine.pattern'] = 3
+    expect(randomizeScene({ scene, mode: 'variation', seed: 5 }).values['machine.pattern']).toBe(3)
+    expect(randomizeScene({ scene, mode: 'remix', seed: 5 }).values['machine.pattern']).toBe(3)
+    const picks = new Set(
+      Array.from({ length: 24 }, (_, i) => randomizeScene({ scene, mode: 'newWorld', seed: i }).values['machine.pattern']),
+    )
+    expect(picks.size).toBeGreaterThan(3)
+    for (const p of picks) expect(Number.isInteger(p) && p >= 0 && p < PATTERN_COUNT).toBe(true)
+  })
+
+  it('keeps the object pattern when the object domain is locked', () => {
+    const scene = baseScene({ lockedDomains: ['object'] })
+    scene.values['machine.pattern'] = 2
+    expect(randomizeScene({ scene, mode: 'newWorld', seed: 9 }).values['machine.pattern']).toBe(2)
   })
 
   it('throws a typed error when every domain is locked', () => {

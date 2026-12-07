@@ -1,3 +1,5 @@
+import { PATTERN_COUNT } from '../machine/patterns'
+
 export type ParamGroup = 'machine' | 'effects' | 'camera' | 'audio' | 'auto' | 'punch' | 'hud' | 'background'
 
 export interface ParamDef {
@@ -25,7 +27,8 @@ export const MAX_TRACKED = 8
 const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'modulatable' | 'randomizable'>[] = [
   // machine
   { id: 'machine.visible', label: 'Object On', group: 'machine', min: 0, max: 1, default: 1, toggle: true },
-  { id: 'machine.pattern', label: 'Pattern', group: 'machine', min: 0, max: 1, default: 0, step: 1, toggle: true },
+  // Index into machine/patterns.ts PATTERNS (machine, organism, lattice, ...).
+  { id: 'machine.pattern', label: 'Pattern', group: 'machine', min: 0, max: PATTERN_COUNT - 1, default: 0, step: 1 },
   { id: 'machine.seed', label: 'Seed', group: 'machine', min: 0, max: 9999, default: 1, step: 1 },
   { id: 'machine.complexity', label: 'Complexity', group: 'machine', min: 0, max: 1, default: 0.6 },
   { id: 'machine.partCount', label: 'Parts', group: 'machine', min: 4, max: 120, default: 40, step: 1 },
@@ -135,6 +138,19 @@ export function getParam(id: string): ParamDef {
  *  can reference params removed in a later app version). */
 export function findParam(id: string): ParamDef | undefined {
   return byId.get(id)
+}
+
+/** Value after one button press on a param: toggles flip, integer selectors
+ *  (machine.pattern, background.kind) step forward and wrap, continuous
+ *  params jump between their ends. */
+export function nextPressValue(def: ParamDef, current: number): number {
+  if (def.toggle) return current > 0.5 ? 0 : 1
+  if (def.kind === 'integer') {
+    const step = def.step ?? 1
+    const next = Math.round(current) + step
+    return next > def.max ? def.min : next
+  }
+  return current > (def.min + def.max) / 2 ? def.min : def.max
 }
 
 /** Map a normalized [0,1] value (e.g. MIDI CC) into the param's range. */

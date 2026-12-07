@@ -1,14 +1,20 @@
-// Procedural panel-line albedo textures for machine parts.
-// A seeded generator draws an ASYMMETRIC multi-sub-panel layout (engraved
-// grooves + rivets + diagonal lines) so EACH part id gets its own unique look.
-// Applied as the material `map` (albedo): grooves darken the metal -> hard-
-// surface / mecha look. MachineObject owns a per-generation Map (useMemo on
-// `flat`) and disposes the previous generation in an effect cleanup — there is
-// no module-level cache, so memory stays bounded to the current part set.
+// Procedural panel-line albedo for hard-surface parts, packed into ONE shared
+// atlas: 16 seeded asymmetric layouts (engraved grooves + rivets + diagonal
+// lines) on a 4x4 grid. The instanced renderer picks a cell and a flip per
+// part (PANEL_VARIANTS looks), so parts still differ from each other — the
+// former one-CanvasTexture-per-part scheme cost a texture upload and a
+// material per part on every regenerate.
 import * as THREE from 'three'
 import { createRng, range } from '../lib/random'
 
-const TEX_SIZE = 256
+const CELL = 256
+const GRID = 4
+/** Distinct looks: 16 cells x 4 UV flips. */
+export const PANEL_VARIANTS = GRID * GRID * 4
+/** UV inset per cell edge (fraction of the atlas) so mip filtering does not
+ *  bleed a neighbouring layout into a part's faces. */
+export const PANEL_INSET = 3 / (CELL * GRID)
+
 // Dark-chrome tuning: albedo multiplies the near-black material tint, so the
 // base sits mid-grey and the grooves/highlights carry the panel detail as
 // glints rather than print.
@@ -16,15 +22,14 @@ const BASE = '#9aa0a8'
 const GROOVE = '#23262b'
 const HI = '#eef2f6'
 
-/** Draw one unique asymmetric panel-line texture for the given part id. */
-export function createPanelTexture(id: number): THREE.CanvasTexture {
-  const cv = document.createElement('canvas')
-  cv.width = TEX_SIZE
-  cv.height = TEX_SIZE
-  const g = cv.getContext('2d')!
-  const rng = createRng((id * 2654435761) >>> 0)
-  const S = TEX_SIZE
-
+/** Draw one asymmetric panel-line layout into the S x S square at (ox, oy). */
+function drawPanel(g: CanvasRenderingContext2D, ox: number, oy: number, S: number, seed: number): void {
+  const rng = createRng((seed * 2654435761) >>> 0)
+  g.save()
+  g.translate(ox, oy)
+  g.beginPath()
+  g.rect(0, 0, S, S)
+  g.clip()
   g.fillStyle = BASE
   g.fillRect(0, 0, S, S)
 
@@ -40,19 +45,16 @@ export function createPanelTexture(id: number): THREE.CanvasTexture {
     g.fillStyle = GROOVE
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n
-      ;[y, y + h].forEach((py) => {
+      for (const py of [y, y + h]) {
         g.beginPath()
         g.arc(x + t * w, py, 2.4, 0, Math.PI * 2)
         g.fill()
-      })
+      }
     }
   }
 
-  // Outer face border.
   rect(8, 8, S - 16, S - 16, 3)
-
-  // Several asymmetric sub-panels of varied size/position.
-  const panelCount = 3 + Math.floor(rng() * 3) // 3..5
+  const panelCount = 3 + Math.floor(rng() * 3)
   for (let i = 0; i < panelCount; i++) {
     const w = range(rng, 40, 120)
     const h = range(rng, 40, 120)
@@ -64,7 +66,6 @@ export function createPanelTexture(id: number): THREE.CanvasTexture {
 
   g.strokeStyle = GROOVE
   g.lineWidth = 2
-  // 1-2 straight dividers at asymmetric offsets.
   const divs = 1 + Math.floor(rng() * 2)
   for (let i = 0; i < divs; i++) {
     g.beginPath()
@@ -79,7 +80,6 @@ export function createPanelTexture(id: number): THREE.CanvasTexture {
     }
     g.stroke()
   }
-  // 1-3 diagonal groove lines (asymmetric, angled).
   const diags = 1 + Math.floor(rng() * 3)
   for (let i = 0; i < diags; i++) {
     g.beginPath()
@@ -87,18 +87,34 @@ export function createPanelTexture(id: number): THREE.CanvasTexture {
     g.lineTo(range(rng, 14, S - 14), range(rng, 14, S - 14))
     g.stroke()
   }
-
-  // Occasional circular access port.
   if (rng() < 0.5) {
-    g.strokeStyle = GROOVE
-    g.lineWidth = 2
     g.beginPath()
     g.arc(range(rng, 50, S - 50), range(rng, 50, S - 50), range(rng, 10, 22), 0, Math.PI * 2)
     g.stroke()
   }
+  g.restore()
+}
 
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  return tex
+let atlas: THREE.CanvasTexture | null = null
+
+/** The shared atlas (module-lifetime: both decks and every material bind the
+ *  same texture, so it is never disposed). */
+export function getPanelAtlas(): THREE.CanvasTexture {
+  if (atlas) return atlas
+  const cv = document.createElement('canvas')
+  cv.width = CELL * GRID
+  cv.height = CELL * GRID
+  const g = cv.getContext('2d')!
+  for (let i = 0; i < GRID * GRID; i++) {
+    drawPanel(g, (i % GRID) * CELL, Math.floor(i / GRID) * CELL, CELL, i + 1)
+  }
+  atlas = new THREE.CanvasTexture(cv)
+  atlas.colorSpace = THREE.SRGBColorSpace
+  atlas.anisotropy = 4
+  return atlas
+}
+
+/** Stable look index (0..PANEL_VARIANTS-1) for a part id. */
+export function panelVariant(partId: number): number {
+  return ((partId * 2654435761) >>> 0) % PANEL_VARIANTS
 }

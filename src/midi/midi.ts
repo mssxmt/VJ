@@ -9,7 +9,7 @@ import {
   type BindingTarget, type MidiBinding, type MidiMsg,
 } from './mapping'
 import { dispatch } from '../control/commands'
-import { findParam, clamp01ToRange, rangeTo01 } from '../control/params'
+import { findParam, clamp01ToRange, nextPressValue, rangeTo01 } from '../control/params'
 import { useParamStore } from '../control/store'
 import { useMacroStore } from '../control/macros'
 import { usePerformanceStore } from '../performance/store'
@@ -190,11 +190,13 @@ function handleMessage(
         // toggle/absolute actions fire once per press
         if (binding.target.kind === 'param') {
           const def = findParam(binding.target.id)
-          if (def?.toggle) {
-            const current = useParamStore.getState().values[binding.target.id] > 0.5 ? 0 : 1
-            dispatch({ type: 'parameter.set', id: binding.target.id, value: current }, 'midi')
+          if (!def) continue
+          if (def.toggle || binding.mode === 'toggle') {
+            // A toggle-mode pad on a selector (machine.pattern) steps it.
+            const value = nextPressValue(def, useParamStore.getState().values[def.id])
+            dispatch({ type: 'parameter.set', id: def.id, value }, 'midi')
           } else {
-            dispatch({ type: 'parameter.set', id: binding.target.id, value: clamp01ToRange(def!, msg.value01) }, 'midi')
+            dispatch({ type: 'parameter.set', id: def.id, value: clamp01ToRange(def, msg.value01) }, 'midi')
           }
         } else {
           applyTarget(binding.target, 1)
@@ -214,8 +216,8 @@ function handleMessage(
         if (binding.target.kind === 'param') {
           const def = findParam(binding.target.id)
           if (def) {
-            const current = useParamStore.getState().values[binding.target.id] > 0.5 ? 0 : 1
-            dispatch({ type: 'parameter.set', id: binding.target.id, value: current }, 'midi')
+            const value = nextPressValue(def, useParamStore.getState().values[def.id])
+            dispatch({ type: 'parameter.set', id: def.id, value }, 'midi')
           }
         } else {
           applyTarget(binding.target, now ? 1 : 0)

@@ -13,7 +13,8 @@ export interface WorldDef {
   backgroundColors: [string, string]
   /** Base machine/organism seed per world so silhouettes differ. */
   seed: number
-  pattern: 0 | 1
+  /** machine.pattern index (machine/patterns.ts PATTERNS). */
+  pattern: number
   /** Secondary layer blueprint (null = primary object only). */
   layer: { kind: 'primitives' | 'swarm' | 'ribbons'; params: Record<string, number>; material: 'chrome' | 'matte' | 'emissive' | 'wire'; position: [number, number, number]; scale: [number, number, number] } | null
 }

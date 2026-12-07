@@ -127,7 +127,7 @@ function drawTopLeft(
   ctx.fillText(formatSeed(deck.read('machine.seed')), x, y)
   ctx.font = hudFont(300, 15 * u)
   ctx.fillStyle = `rgba(${DIM}, ${a})`
-  const pat = formatPattern(deck.read('machine.pattern') > 0.5)
+  const pat = formatPattern(deck.read('machine.pattern'))
   const sym = Math.round(deck.read('machine.symmetry'))
   const parts = Math.round(deck.read('machine.partCount'))
   ctx.fillText(`${pat} · SYM ${sym} · P ${parts}`, x, y + 30 * u)
@@ -302,8 +302,8 @@ function drawBrackets(
 
     // Real projection of the real part — the brackets track geometry, they
     // are not composed decoration.
-    part.mesh.updateWorldMatrix(true, false)
-    _world.setFromMatrixPosition(part.mesh.matrixWorld)
+    part.object.updateWorldMatrix(true, false)
+    _world.setFromMatrixPosition(part.object.matrixWorld)
     const dist = camera.position.distanceTo(_world)
     _world.project(camera)
     if (_world.z > 1 || _world.z < -1) continue
