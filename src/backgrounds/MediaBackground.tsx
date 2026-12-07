@@ -49,6 +49,9 @@ async function loadAsset(assetId: string | null, video: boolean): Promise<Fetche
   }
 }
 
+/** Distance of the backdrop plane in front of the camera (inside the far plane). */
+const BACKDROP_DISTANCE = 40
+
 export function MediaBackground({ density, depth, scale, assetId, kind }: Omit<KindProps, 'colors'> & { assetId: string | null; kind: 'image' | 'video' }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera
   const [fetched, setFetched] = useState<Fetched | null>(null)
@@ -84,14 +87,6 @@ export function MediaBackground({ density, depth, scale, assetId, kind }: Omit<K
     }
   }, [fetched])
 
-  useDeckFrame(() => {
-    if (fetched && 'video' in fetched && fetched.video && isVideo) {
-      // Playback rate from the speed param (0.25x..2x), muted always.
-      const rate = 0.25 + density * 1.75
-      if (Math.abs(fetched.video.playbackRate - rate) > 0.01) fetched.video.playbackRate = rate
-    }
-  })
-
   const aspect = useMemo(() => {
     if (!fetched || !('texture' in fetched)) return 16 / 9
     const image = fetched.texture.image as { width?: number; videoWidth?: number; height?: number; videoHeight?: number } | null
@@ -100,27 +95,41 @@ export function MediaBackground({ density, depth, scale, assetId, kind }: Omit<K
     return w / h
   }, [fetched])
 
+  const plane = useRef<THREE.Mesh>(null)
+
+  useDeckFrame(() => {
+    if (fetched && 'video' in fetched && fetched.video && isVideo) {
+      // Playback rate from the speed param (0.25x..2x), muted always.
+      const rate = 0.25 + density * 1.75
+      if (Math.abs(fetched.video.playbackRate - rate) > 0.01) fetched.video.playbackRate = rate
+    }
+    const mesh = plane.current
+    if (!mesh) return
+    // The backdrop rides the camera: a plane fixed in the world sat behind
+    // the orbiting camera (or edge-on) for most of every orbit. Re-fit every
+    // frame because punch-in widens the fov. "Cover" fit at DISTANCE; scale
+    // zooms, depth shifts the image vertically in view space.
+    const planeH = 2 * BACKDROP_DISTANCE * Math.tan((camera.fov * Math.PI) / 360)
+    const planeW = planeH * camera.aspect
+    const height = planeH * (Math.max(planeW / aspect, planeH) / planeH) * (0.5 + scale)
+    mesh.quaternion.copy(camera.quaternion)
+    mesh.position.set(0, (depth - 0.5) * planeH * 0.5, -BACKDROP_DISTANCE).applyQuaternion(camera.quaternion).add(camera.position)
+    mesh.scale.set(height * aspect, height, 1)
+    // After every priority-0 callback (the camera rig moves the camera there)
+    // and before the program render at 1: a cut never shows a stale backdrop.
+  }, 0.5)
+
   if (!fetched) return null
   if ('error' in fetched) return null // missing asset: keep the cleared backdrop
 
-  // Place a plane far behind the object, sized to always cover the frustum
-  // at that distance ("cover" fit); scale zooms, depth shifts vertically.
-  const distance = 40
-  const vFov = camera.fov * (Math.PI / 180)
-  const planeH = 2 * distance * Math.tan(vFov / 2)
-  const planeW = planeH * camera.aspect
-  const coverScale = Math.max(planeW / aspect, planeH) / planeH
-  const zoom = 0.5 + scale
-  const height = planeH * coverScale * zoom
-  const width = height * aspect
   // Neutral white base: imported media shows as authored. The scene palette
   // drives procedural backgrounds; multiplying media by the (near-black
   // default) palette color would black out every imported image.
   const tint = new THREE.Color(0xffffff)
 
   return (
-    <mesh position={[0, (depth - 0.5) * planeH * 0.5, -distance]} renderOrder={-100}>
-      <planeGeometry args={[width, height]} />
+    <mesh ref={plane} renderOrder={-100} frustumCulled={false}>
+      <planeGeometry args={[1, 1]} />
       <meshBasicMaterial
         ref={material}
         map={fetched.texture}
