@@ -1,4 +1,5 @@
 import { usePerformanceStore, type TransitionKind } from '../performance/store'
+import type { Quantize } from '../control/transport'
 
 const KINDS: readonly TransitionKind[] = ['cut', 'crossfade', 'dip']
 const KIND_LABEL: Record<TransitionKind, string> = { cut: 'Cut', crossfade: 'X-fade', dip: 'Dip' }
@@ -17,6 +18,9 @@ export function PerformancePanel() {
   const setBlackout = usePerformanceStore((s) => s.setBlackout)
   const cancelPending = usePerformanceStore((s) => s.cancelPending)
   const clearError = usePerformanceStore((s) => s.clearError)
+  const armedKind = usePerformanceStore((s) => s.armedKind)
+  const armedQuantize = usePerformanceStore((s) => s.armedQuantize)
+  const setArmed = usePerformanceStore((s) => s.setArmed)
 
   const status = transition
     ? `${transition.kind}… ${Math.round(Math.min(1, mix >= 0.5 || transition.kind !== 'dip' ? mix : mix) * 100)}%`
@@ -48,17 +52,19 @@ export function PerformancePanel() {
         {KINDS.map((kind) => (
           <button
             key={kind}
-            aria-pressed={pending?.kind === kind}
-            className={pending?.kind === kind ? 'mode-chip active' : 'mode-chip'}
-            title={`Next take uses a ${KIND_LABEL[kind]} transition`}
+            aria-pressed={armedKind === kind}
+            className={armedKind === kind ? 'mode-chip active' : 'mode-chip'}
+            title={`Pads and Cut launch with a ${KIND_LABEL[kind]} transition`}
             onClick={() => {
               clearError()
+              setArmed(kind, armedQuantize)
+              // A cue that has not started yet switches kind too. Without a
+              // cue this only arms: re-taking the loaded deck would replay the
+              // scene already on air.
               const perf = usePerformanceStore.getState()
-              const sceneState = { take: perf.take }
-              void sceneState
-              // Re-arm the current cue (or re-take the loaded scene) with the new kind.
-              const scene = perf.pending?.scene ?? perf.loadedScene
-              if (scene) perf.take(scene, kind, 'off', perf.pending?.durationBeats ?? 4)
+              if (perf.pending && !perf.transition && perf.pending.kind !== kind) {
+                perf.take(perf.pending.scene, kind, perf.pending.quantize, perf.pending.durationBeats)
+              }
             }}
           >
             {KIND_LABEL[kind]}
@@ -67,8 +73,8 @@ export function PerformancePanel() {
         <select
           aria-label="Quantize for the next launch"
           title="Quantize: launches fire on the beat grid"
-          value={usePerformanceStore.getState().armedQuantize}
-          onChange={(e) => usePerformanceStore.getState().setArmed(usePerformanceStore.getState().armedKind, e.target.value as 'off' | 'beat' | 'bar' | 'fourBars')}
+          value={armedQuantize}
+          onChange={(e) => setArmed(armedKind, e.target.value as Quantize)}
         >
           <option value="off">Free</option>
           <option value="beat">Beat</option>

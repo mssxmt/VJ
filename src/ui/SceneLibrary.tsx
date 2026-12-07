@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { useSceneStore } from '../scenes/store'
 import { dispatch } from '../control/commands'
 import { MAX_IMPORT_BYTES } from '../scenes/schema'
+import { SCENE_DRAG_TYPE } from './dragTypes'
 
 function confirmDiscard(): boolean {
   return !useSceneStore.getState().dirty
@@ -149,7 +150,16 @@ export function SceneLibrary() {
           </div>
           <ul className="scene-list" aria-label="Saved scenes">
             {scenes.map((scene) => (
-              <li key={scene.id}>
+              <li
+                key={scene.id}
+                draggable={!unavailable}
+                title="Drag onto a pad to assign"
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(SCENE_DRAG_TYPE, scene.id)
+                  event.dataTransfer.setData('text/plain', scene.name)
+                  event.dataTransfer.effectAllowed = 'copy'
+                }}
+              >
                 <button
                   className={selected?.id === scene.id ? 'scene-select selected' : 'scene-select'}
                   aria-pressed={selected?.id === scene.id}

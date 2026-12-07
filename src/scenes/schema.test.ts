@@ -91,6 +91,20 @@ describe('scene document boundaries', () => {
     expect(() => parseWorkspace({ ...workspace, recovery: { projectId: project.id, scene: createScene() } })).toThrow()
   })
 
+  it('empties pads whose scene no longer exists instead of rejecting the workspace', () => {
+    const workspace = createWorkspace()
+    const kept = workspace.projects[0].scenes[0].id
+    const banks = Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null))
+    banks[0][0] = kept
+    banks[3][7] = UNKNOWN_ID
+    const parsed = parseWorkspace({ ...workspace, setlist: { banks } })
+    expect(parsed.setlist.banks[0][0]).toBe(kept)
+    expect(parsed.setlist.banks[3][7]).toBeNull()
+    // Malformed slots are still corruption, not a missing scene.
+    banks[3][7] = 'not-a-uuid'
+    expect(() => parseWorkspace({ ...workspace, setlist: { banks } })).toThrow()
+  })
+
   it('rejects duplicate project and scene IDs', () => {
     const workspace = createWorkspace()
     const project = workspace.projects[0]

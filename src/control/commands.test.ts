@@ -115,6 +115,25 @@ describe('slot and bank commands', () => {
     expect(usePerformanceStore.getState().pending?.scene.id).toBe(second.id)
   })
 
+  it('a pad holding another project\'s scene still launches without touching this project\'s playing scene', async () => {
+    const { store } = await readyStore()
+    const ws = store.getState().workspace!
+    const here = currentProject(ws)
+    const other = ws.projects.find((p) => p.id !== here.id)!
+    const foreign = other.scenes[1]
+    const banks = Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null))
+    banks[1][2] = foreign.id
+    useSceneStore.setState({ workspace: { ...ws, setlist: { banks } }, error: null })
+
+    const result = dispatch({ type: 'slot.launch', bank: 1, slot: 2 }, 'midi')
+    expect(result.status).toBe('accepted')
+    expect(usePerformanceStore.getState().pending?.scene.id).toBe(foreign.id)
+    expect(currentProject(useSceneStore.getState().workspace!).activeSceneId).toBe(here.activeSceneId)
+    expect(useSceneStore.getState().error).toBeNull()
+    // Quantized launches validate the target up front with the same lookup.
+    expect(dispatch({ type: 'scene.launch', sceneId: foreign.id, quantize: 'bar' }, 'midi').reason).not.toBe('Scene not found')
+  })
+
   it('bank.next/previous wrap within 16 banks', () => {
     const perf = usePerformanceStore.getState()
     perf.setBank(0)

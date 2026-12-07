@@ -394,13 +394,12 @@ export function parseWorkspace(value: unknown): WorkspaceDocument {
     }
     recovery = { projectId, scene: recoveryScene }
   }
-  const setlist = parseSetlist(input.setlist)
-  // Every slot must reference a scene that exists in some project.
+  // A pad whose scene is gone (deleted, or its project removed) is an empty
+  // pad, not a corrupt workspace: rejecting it made every later save —
+  // including the delete itself — fail once any pad held the scene.
   const known = new Set(projects.flatMap((p) => p.scenes.map((s) => s.id)))
-  for (const bank of setlist.banks) {
-    for (const slot of bank) {
-      if (slot !== null && !known.has(slot)) throw new Error('Setlist slot references an unknown scene')
-    }
+  const setlist = {
+    banks: parseSetlist(input.setlist).banks.map((bank) => bank.map((slot) => (slot !== null && known.has(slot) ? slot : null))),
   }
   return { version: 1, projects, activeProjectId, selectedSceneId, recovery, setlist }
 }

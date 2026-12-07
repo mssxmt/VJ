@@ -235,6 +235,37 @@ describe('scene editing and persistence', () => {
     expect(currentProject(store.getState().workspace!).scenes[1]).toEqual(duplicate)
   })
 
+  it('deleting a scene empties its pads; undo delete puts it back on pads still empty', async () => {
+    const { repository, store } = await setup()
+    const playing = store.getState().draft!
+    await store.getState().duplicateScene(playing.id)
+    const doomed = store.getState().draft!
+    const banks = Array.from({ length: 16 }, () => new Array<string | null>(16).fill(null))
+    banks[0][0] = doomed.id
+    banks[0][1] = playing.id
+    banks[5][9] = doomed.id
+    await store.getState().persistSetlist(banks)
+    expect(store.getState().error).toBeNull()
+
+    await store.getState().deleteScene(doomed.id)
+    expect(store.getState().error).toBeNull()
+    const after = store.getState().workspace!.setlist.banks
+    expect(after[0][0]).toBeNull()
+    expect(after[5][9]).toBeNull()
+    expect(after[0][1]).toBe(playing.id)
+    expect(repository.saved!.setlist.banks[0][0]).toBeNull()
+
+    // Pad 5/9 was reused while the scene was gone: the restore leaves it alone.
+    const reused = after.map((bank) => [...bank])
+    reused[5][9] = playing.id
+    await store.getState().persistSetlist(reused)
+    await store.getState().restoreDeleted()
+    const restored = store.getState().workspace!.setlist.banks
+    expect(restored[0][0]).toBe(doomed.id)
+    expect(restored[5][9]).toBe(playing.id)
+    expect(repository.saved!.setlist.banks[0][0]).toBe(doomed.id)
+  })
+
   it('keeps saved revisions increasing after undoing across a previous Save', async () => {
     const { store } = await setup()
     store.getState().setDraftParam('machine.seed', 21)

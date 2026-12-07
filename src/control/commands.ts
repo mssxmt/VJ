@@ -5,7 +5,7 @@
 import { useParamStore } from './store'
 import { transport, type Quantize } from './transport'
 import { useMacroStore } from './macros'
-import { useSceneStore, currentProject } from '../scenes/store'
+import { useSceneStore, currentProject, findScene } from '../scenes/store'
 import { usePerformanceStore } from '../performance/store'
 import { noteManualLaunch } from '../performance/director'
 import type { RandomizeMode } from '../scenes/randomize'
@@ -37,8 +37,7 @@ export interface CommandResult {
 function findSceneById(sceneId: string) {
   const state = useSceneStore.getState()
   if (state.status !== 'ready' || !state.workspace) return null
-  const project = currentProject(state.workspace)
-  return project.scenes.find((scene) => scene.id === sceneId) ?? null
+  return findScene(state.workspace, sceneId)
 }
 
 const LAUNCH_COMMANDS: Record<string, true> = {
@@ -49,14 +48,17 @@ function launchSceneDoc(sceneId: string, quantize: Quantize): CommandResult {
   const state = useSceneStore.getState()
   if (state.status !== 'ready' || !state.workspace) return { status: 'rejected', reason: 'Scene library is not ready' }
   if (state.busy) return { status: 'rejected', reason: 'A library change is still being saved' }
-  const scene = findSceneById(sceneId)
-  if (!scene) return { status: 'rejected', reason: 'Scene not found' }
+  const found = findSceneById(sceneId)
+  if (!found) return { status: 'rejected', reason: 'Scene not found' }
+  const { scene, project } = found
   const armed = usePerformanceStore.getState()
   const kind = armed.armedKind
   const effectiveQuantize = quantize !== 'off' ? quantize : armed.armedQuantize
   // The library tracks the playing scene; the performance machine drives the
-  // program output and commits back onto the live stores when it lands.
-  state.cutScene(scene.id)
+  // program output and commits back onto the live stores when it lands. A
+  // scene from another project plays without becoming this project's
+  // "playing" scene (that id must exist in the project).
+  if (project.id === state.workspace.activeProjectId) state.cutScene(scene.id)
   usePerformanceStore.getState().take(scene, kind, effectiveQuantize)
   return { status: 'accepted' }
 }

@@ -83,6 +83,18 @@ export function currentProject(workspace: WorkspaceDocument): ProjectDocument {
   return project
 }
 
+/** Resolve a scene in any project — pads keep working after a project switch.
+ *  The active project wins: importing the same file twice duplicates scene
+ *  IDs across projects. */
+export function findScene(workspace: WorkspaceDocument, id: string): { project: ProjectDocument; scene: SceneDocument } | null {
+  const active = currentProject(workspace)
+  for (const project of [active, ...workspace.projects.filter((item) => item !== active)]) {
+    const scene = project.scenes.find((item) => item.id === id)
+    if (scene) return { project, scene }
+  }
+  return null
+}
+
 function sceneIn(project: ProjectDocument, id: string): SceneDocument {
   const scene = project.scenes.find((item) => item.id === id)
   if (!scene) throw new Error('Scene not found')
@@ -111,6 +123,8 @@ export function createSceneStore(
   let grouping = false
   let groupRecorded = false
   let deletedIndex = 0
+  /** [bank, slot] pads the deleted scene occupied, for Undo delete. */
+  let deletedPads: [number, number][] = []
   let allowEditingDuringSave = false
 
   function queueSave(workspace: WorkspaceDocument): Promise<void> {
@@ -465,9 +479,16 @@ export function createSceneStore(
           const index = project.scenes.indexOf(deleted)
           const nextProject = { ...project, scenes: project.scenes.filter((scene) => scene.id !== id), updatedAt: new Date().toISOString() }
           const selectedSceneId = state.workspace.selectedSceneId === id ? project.activeSceneId : state.workspace.selectedSceneId
-          const next = { ...replaceProject(state.workspace, nextProject), selectedSceneId, recovery: null }
+          const pads: [number, number][] = []
+          const banks = state.workspace.setlist.banks.map((bank, b) => bank.map((slot, s) => {
+            if (slot !== id) return slot
+            pads.push([b, s])
+            return null
+          }))
+          const next = { ...replaceProject(state.workspace, nextProject), selectedSceneId, recovery: null, setlist: { banks } }
           await persistChange(next, () => {
             deletedIndex = index
+            deletedPads = pads
             clearGrouping()
             set({ workspace: next, draft: sceneIn(nextProject, selectedSceneId), dirty: false, past: [], future: [], deletedScene: deleted })
           })
@@ -481,7 +502,13 @@ export function createSceneStore(
           const project = currentProject(state.workspace)
           const scenes = [...project.scenes]
           scenes.splice(deletedIndex, 0, deleted)
-          const next = replaceProject(state.workspace, { ...project, scenes, updatedAt: new Date().toISOString() })
+          // Pads reassigned while the scene was gone keep their new scene.
+          const banks = state.workspace.setlist.banks.map((bank) => [...bank])
+          for (const [b, s] of deletedPads) if (banks[b][s] === null) banks[b][s] = deleted.id
+          const next = {
+            ...replaceProject(state.workspace, { ...project, scenes, updatedAt: new Date().toISOString() }),
+            setlist: { banks },
+          }
           await persistChange({ ...next, recovery: recoverySnapshot()?.recovery ?? null }, () => set({ workspace: next, deletedScene: null }))
         } catch (error) { fail(error) }
       },
