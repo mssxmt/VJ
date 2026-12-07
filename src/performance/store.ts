@@ -47,6 +47,9 @@ interface PerformanceState {
   pending: PendingTake | null
   /** Deck B's loaded scene snapshot (deck A is always live). */
   loadedScene: SceneDocument | null
+  /** The last scene a take committed to the program. loadedScene is not
+   *  that: a cancelled or faded-back cue stays loaded on the hidden deck B. */
+  programSceneId: string | null
   /** Bumped when a scene is loaded onto deck B (DeckSceneB subscribes). */
   loadVersion: number
   ready: boolean
@@ -107,6 +110,7 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
       loading: !!newer,
       ready: false,
       loadedScene: newer ? newer.scene : scene,
+      programSceneId: scene.id,
       loadVersion: newer ? get().loadVersion + 1 : get().loadVersion,
       output: { mix: 0, dip: 0, blackout: state.blackout },
     })
@@ -134,6 +138,7 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
     transition: null,
     pending: null,
     loadedScene: null,
+    programSceneId: null,
     loadVersion: 0,
     ready: false,
     loading: false,

@@ -18,7 +18,7 @@ async function flush(times = 6): Promise<void> {
 beforeEach(() => {
   usePerformanceStore.setState({
     mix: 0, manual: false, blackout: false, transition: null, pending: null,
-    loadedScene: null, loadVersion: 0, ready: false, loading: false,
+    loadedScene: null, programSceneId: null, loadVersion: 0, ready: false, loading: false,
     lastError: null, output: { mix: 0, dip: 0, blackout: false },
   })
 })
@@ -127,6 +127,23 @@ describe('performance transition machine', () => {
     usePerformanceStore.getState().pump(now())
     usePerformanceStore.getState().cancelPending()
     expect(usePerformanceStore.getState().transition).not.toBeNull()
+  })
+
+  it('the program scene changes only on commit — a cancelled or faded-back cue leaves it on the previous scene', async () => {
+    const onAir = createScene('OnAir')
+    usePerformanceStore.getState().take(onAir, 'cut')
+    await flush()
+    expect(usePerformanceStore.getState().programSceneId).toBe(onAir.id)
+
+    usePerformanceStore.getState().take(createScene('Cancelled'), 'cut')
+    usePerformanceStore.getState().cancelPending()
+    expect(usePerformanceStore.getState().programSceneId).toBe(onAir.id)
+
+    usePerformanceStore.getState().take(createScene('FadedBack'), 'crossfade', 'off', 4)
+    usePerformanceStore.getState().setFader(0.5)
+    usePerformanceStore.getState().setFader(0)
+    expect(usePerformanceStore.getState().pending).toBeNull()
+    expect(usePerformanceStore.getState().programSceneId).toBe(onAir.id)
   })
 
   it('committing restores the live palette from the committed scene', async () => {

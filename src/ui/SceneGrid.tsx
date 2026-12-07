@@ -19,7 +19,11 @@ export function SceneGrid() {
   const setBank = usePerformanceStore((s) => s.setBank)
   const previewing = usePerformanceStore((s) => s.transition !== null || s.pending !== null)
   const cuedId = usePerformanceStore((s) => s.pending?.scene.id ?? null)
-  const committedId = usePerformanceStore((s) => (s.pending || s.transition ? null : s.loadedScene?.id ?? null))
+  const programId = usePerformanceStore((s) => s.programSceneId)
+  // The store refuses a pad edit while a save is in flight (it would be
+  // computed from the pre-save bank). Edits are ignored for that moment
+  // instead of raising an error; pads stay enabled so keyboard focus holds.
+  const busy = useSceneStore((s) => s.busy)
   const [edit, setEdit] = useState(false)
   const [dropSlot, setDropSlot] = useState<number | null>(null)
 
@@ -38,11 +42,12 @@ export function SceneGrid() {
   const project = currentProject(workspace)
   const bank = workspace.setlist.banks[currentBank]
   // A launched scene from another project never becomes this project's
-  // activeSceneId, so the deck's committed scene marks it instead.
-  const playingId = committedId && !project.scenes.some((s) => s.id === committedId) ? committedId : project.activeSceneId
+  // activeSceneId, so the program's committed scene marks it instead.
+  const playingId = programId && !project.scenes.some((s) => s.id === programId) ? programId : project.activeSceneId
   const filled = bank.filter((id) => id !== null).length
 
   const writeBank = (next: (string | null)[]) => {
+    if (busy) return
     const banks = workspace.setlist.banks.map((b, i) => (i === currentBank ? next : [...b]))
     void persistSetlist(banks)
   }
@@ -85,7 +90,7 @@ export function SceneGrid() {
   }
 
   const accepts = (event: DragEvent) =>
-    event.dataTransfer.types.includes(SCENE_DRAG_TYPE) || (edit && event.dataTransfer.types.includes(PAD_DRAG_TYPE))
+    !busy && (event.dataTransfer.types.includes(SCENE_DRAG_TYPE) || (edit && event.dataTransfer.types.includes(PAD_DRAG_TYPE)))
   const onDragOver = (event: DragEvent, slot: number) => {
     if (!accepts(event)) return
     event.preventDefault()
@@ -120,8 +125,8 @@ export function SceneGrid() {
         >{edit ? 'Assigning' : 'Assign'}</button>
         {edit && (
           <>
-            <button disabled={filled === 16} title="Fill empty pads with this project's scenes not yet on the bank" onClick={fillBank}>Fill</button>
-            <button disabled={filled === 0} title="Remove every scene from this bank" onClick={clearBank}>Clear</button>
+            <button disabled={busy || filled === 16} title="Fill empty pads with this project's scenes not yet on the bank" onClick={fillBank}>Fill</button>
+            <button disabled={busy || filled === 0} title="Remove every scene from this bank" onClick={clearBank}>Clear</button>
           </>
         )}
         {previewing && <span className="transport-readout" role="status">cue…</span>}
@@ -173,7 +178,7 @@ export function SceneGrid() {
                 {slot < 9 && <small className="pad-key">{slot + 1}</small>}
               </button>
               {edit && scene && (
-                <button className="pad-clear" aria-label={`Clear pad ${slot + 1} (${scene.name})`} title="Clear pad" onClick={() => assign(slot, null)}>×</button>
+                <button className="pad-clear" disabled={busy} aria-label={`Clear pad ${slot + 1} (${scene.name})`} title="Clear pad" onClick={() => assign(slot, null)}>×</button>
               )}
             </div>
           )
