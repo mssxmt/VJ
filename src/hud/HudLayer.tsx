@@ -1,7 +1,7 @@
 // In-canvas measurement HUD. Paints an offscreen 2D canvas once per frame and
 // lets HudOverlayEffect composite it inside the postprocessing chain — a DOM
 // overlay would be invisible to canvas.captureStream recordings. Mounted after
-// CameraRig/Effects in App so this useFrame runs last at priority 0 and sees
+// DeckCameraRig/Effects so this useFrame runs last at priority 0 and sees
 // this frame's mesh + camera transforms.
 import { useEffect, useRef, type MutableRefObject } from 'react'
 import { useDeckFrame } from '../render/useDeckFrame'

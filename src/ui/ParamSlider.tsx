@@ -72,6 +72,10 @@ export function ParamSlider({ id }: { id: string }) {
       </label>
       {def.toggle ? (
         <input {...gesture} id={inputId} type="checkbox" disabled={disabled} checked={value > 0.5} onChange={(event) => changeValue(event.target.checked ? 1 : 0)} />
+      ) : def.choices ? (
+        <select id={inputId} className="param-choice" disabled={disabled} value={Math.round(value)} onChange={(event) => changeValue(Number(event.target.value))}>
+          {def.choices.map((label, index) => <option key={label} value={index}>{label}</option>)}
+        </select>
       ) : (
         <input
           {...gesture}

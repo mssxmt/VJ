@@ -1,7 +1,8 @@
-import { PATTERN_COUNT } from '../machine/patterns'
-import { CAMERA_MODES } from '../camera/modes'
-
-const CAMERA_MODE_COUNT = CAMERA_MODES.length
+// Label sources below are pure data modules (no three/DOM), keeping this
+// registry importable from node tests and workers.
+import { PATTERNS, PATTERN_LABEL } from '../machine/patterns'
+import { CAMERA_MODES, CAMERA_MODE_LABEL } from '../camera/modes'
+import { BACKGROUND_KINDS } from '../backgrounds/types'
 
 export type ParamGroup = 'machine' | 'effects' | 'camera' | 'audio' | 'auto' | 'punch' | 'hud' | 'background'
 
@@ -15,6 +16,9 @@ export interface ParamDef {
   step?: number
   /** Treated as on/off toggle in UI (min=0, max=1). */
   toggle?: boolean
+  /** Named values for an integer param (index = value): the UI shows a
+   *  select instead of a slider. MIDI/keys still drive the number. */
+  choices?: readonly string[]
   scope: 'layer' | 'scene' | 'global'
   kind: 'continuous' | 'integer' | 'toggle'
   structural: boolean
@@ -31,7 +35,7 @@ const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'mo
   // machine
   { id: 'machine.visible', label: 'Object On', group: 'machine', min: 0, max: 1, default: 1, toggle: true },
   // Index into machine/patterns.ts PATTERNS (machine, organism, lattice, ...).
-  { id: 'machine.pattern', label: 'Pattern', group: 'machine', min: 0, max: PATTERN_COUNT - 1, default: 0, step: 1 },
+  { id: 'machine.pattern', label: 'Pattern', group: 'machine', min: 0, max: PATTERNS.length - 1, default: 0, step: 1, choices: PATTERNS.map((p) => PATTERN_LABEL[p]) },
   { id: 'machine.seed', label: 'Seed', group: 'machine', min: 0, max: 9999, default: 1, step: 1 },
   { id: 'machine.complexity', label: 'Complexity', group: 'machine', min: 0, max: 1, default: 0.6 },
   { id: 'machine.partCount', label: 'Parts', group: 'machine', min: 4, max: 120, default: 40, step: 1 },
@@ -73,7 +77,7 @@ const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'mo
   { id: 'camera.shake', label: 'Shake', group: 'camera', min: 0, max: 1, default: 0.3 },
   { id: 'camera.fov', label: 'FOV', group: 'camera', min: 20, max: 120, default: 50, step: 1 },
   // Index into camera/modes.ts CAMERA_MODES (orbit, drift, top, low).
-  { id: 'camera.mode', label: 'Cam Mode', group: 'camera', min: 0, max: CAMERA_MODE_COUNT - 1, default: 0, step: 1 },
+  { id: 'camera.mode', label: 'Cam Mode', group: 'camera', min: 0, max: CAMERA_MODES.length - 1, default: 0, step: 1, choices: CAMERA_MODES.map((m) => CAMERA_MODE_LABEL[m]) },
   { id: 'camera.height', label: 'Cam Height', group: 'camera', min: -1, max: 1, default: 0 },
   // audio
   { id: 'audio.gain', label: 'Input Gain', group: 'audio', min: 0, max: 4, default: 1 },
@@ -84,7 +88,7 @@ const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'mo
   { id: 'hud.targets', label: 'HUD Targets', group: 'hud', min: 0, max: MAX_TRACKED, default: 5, step: 1 },
   { id: 'hud.recBurnIn', label: 'REC Burn-in', group: 'hud', min: 0, max: 1, default: 1, toggle: true },
   // background (procedural kinds; numeric so MIDI/keys can live-switch)
-  { id: 'background.kind', label: 'BG Kind', group: 'background', min: 0, max: 7, default: 0, step: 1 },
+  { id: 'background.kind', label: 'BG Kind', group: 'background', min: 0, max: BACKGROUND_KINDS.length - 1, default: 0, step: 1, choices: BACKGROUND_KINDS },
   { id: 'background.density', label: 'BG Density', group: 'background', min: 0, max: 1, default: 0.5 },
   { id: 'background.speed', label: 'BG Speed', group: 'background', min: 0, max: 2, default: 0.4 },
   { id: 'background.depth', label: 'BG Depth', group: 'background', min: 0, max: 1, default: 0.5 },

@@ -240,7 +240,7 @@ export function Panel() {
         ))}
       </div>
       {!midiSupported && <div className="hint">Web MIDI not supported in this browser</div>}
-      <div className="hint">H: hide UI / F: fullscreen / Space: AUTO / R: regenerate / G,B,E: effects / P: pattern / T: HUD / O: punch (hold) / 1-9: pads / [ ]: bank</div>
+      <div className="hint">H: hide UI / F: fullscreen / Space: AUTO / R: regenerate / G,B,E: effects / P / Shift+P: pattern / T: HUD / O: punch (hold) / 1-9: pads / [ ]: bank</div>
     </div>
   )
 }
