@@ -91,7 +91,7 @@ function DeckSecondaryLayers() {
 
 /** Reflection environment per deck scene. The PMREM is expensive — the
  *  texture is generated once and shared; intensity follows the deck's look. */
-let sharedEnvTexture: THREE.Texture | null = null
+let sharedEnvTarget: THREE.WebGLRenderTarget | null = null
 let envRefcount = 0
 
 function DeckEnvironment({ scene }: { scene: THREE.Scene }) {
@@ -104,16 +104,20 @@ function DeckEnvironment({ scene }: { scene: THREE.Scene }) {
   useEffect(() => {
     // Dark chrome is unreadable without something to reflect. RoomEnvironment
     // ships inside three (no network fetch, unlike drei's HDRI presets).
-    const pmrem = new THREE.PMREMGenerator(gl)
-    if (!sharedEnvTexture) {
+    if (!sharedEnvTarget) {
+      // The generator's own ping-pong target and blur material are only
+      // needed while generating; keeping them (or disposing another deck's
+      // unused generator instead) leaked ~15 MB per context restore.
+      const pmrem = new THREE.PMREMGenerator(gl)
       const room = new RoomEnvironment()
-      const rt = pmrem.fromScene(room, 0.04)
+      sharedEnvTarget = pmrem.fromScene(room, 0.04)
       room.dispose()
-      sharedEnvTexture = rt.texture
+      pmrem.dispose()
     }
     envRefcount++
+    const target = sharedEnvTarget
     const apply = () => {
-      scene.environment = sharedEnvTexture
+      scene.environment = target.texture
       scene.environmentIntensity = deck.look().lighting.envIntensity
     }
     apply()
@@ -122,10 +126,9 @@ function DeckEnvironment({ scene }: { scene: THREE.Scene }) {
       unsubscribe()
       envRefcount--
       scene.environment = null
-      if (envRefcount === 0 && sharedEnvTexture) {
-        sharedEnvTexture.dispose()
-        sharedEnvTexture = null
-        pmrem.dispose()
+      if (envRefcount === 0 && sharedEnvTarget) {
+        sharedEnvTarget.dispose()
+        sharedEnvTarget = null
       }
     }
   }, [gl, scene, deck, contextEpoch])

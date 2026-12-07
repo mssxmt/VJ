@@ -13,6 +13,7 @@
 // Per-instance emissive and panel-atlas cell ride on instanced attributes.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import * as THREE from 'three'
+import { useDisposeWhenReplaced } from '../lib/useDisposeWhenReplaced'
 import { useDeckFrame } from '../render/useDeckFrame'
 import { useDeck } from '../render/DeckContext'
 import type { MachineConfig } from './generate'
@@ -294,24 +295,6 @@ function disposeLayout(layout: Layout): void {
     }
   }
   layout.wireMat.dispose()
-}
-
-/** Dispose a memoized resource once it is replaced or unmounted. A plain
- *  effect cleanup is wrong under StrictMode: React replays effects (cleanup,
- *  then re-run) on the SAME memoized value, and the wires' borrowed-attribute
- *  teardown in disposeLayout is not recoverable the way three's lazy
- *  re-upload makes a disposed geometry/material recoverable. */
-function useDisposeWhenReplaced<T>(value: T, dispose: (value: T) => void): void {
-  const live = useRef<T | null>(null)
-  useEffect(() => {
-    live.current = value
-    return () => {
-      live.current = null
-      queueMicrotask(() => {
-        if (live.current !== value) dispose(value)
-      })
-    }
-  }, [value, dispose])
 }
 
 // Per-frame scratch.

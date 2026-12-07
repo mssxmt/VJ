@@ -105,3 +105,57 @@ describe('auto controller with a small window', () => {
     expect(c.budget).toBeLessThan(1_000_000)
   })
 })
+
+/** A GPU that holds `fastMs` up to `limit` pixels and `slowMs` above it. */
+function feedGpu(c: ReturnType<typeof createAutoController>, limit: number, fastMs: number, slowMs: number, seconds: number, start = 0) {
+  let now = start
+  let failures = 0
+  let wasAbove = c.budget > limit
+  const end = start + seconds * 1000
+  while (now < end) {
+    const ms = c.budget > limit ? slowMs : fastMs
+    now += ms
+    autoStep(c, ms, now)
+    const above = c.budget > limit
+    if (above && !wasAbove) failures++
+    wasAbove = above
+  }
+  return { now, failures }
+}
+
+describe('auto controller on sub-60 Hz displays', () => {
+  it('holds resolution on a 50 Hz projector instead of shedding to the floor', () => {
+    const c = createAutoController(0)
+    feed(c, 20, 90, 0)
+    expect(c.budget).toBeGreaterThanOrEqual(AUTO_START_BUDGET * 0.72)
+  })
+
+  it('holds resolution on a 30 Hz 4K link, and still climbs when the GPU has headroom', () => {
+    const c = createAutoController(0)
+    feed(c, 1000 / 30, 180, 0)
+    expect(c.budget).toBeGreaterThanOrEqual(AUTO_START_BUDGET)
+  })
+
+  it('still sheds a GPU that renders at exactly every other 60 Hz vsync', () => {
+    // Looks like a 30 Hz display until a probe step shows faster frames.
+    const c = createAutoController(0)
+    feedGpu(c, 1.5e6, 1000 / 60, 1000 / 30, 40)
+    expect(c.budget).toBeLessThanOrEqual(1.5e6)
+  })
+
+  it('treats a steady non-standard interval as a slow GPU, not a display', () => {
+    const c = createAutoController(0)
+    feed(c, 25, 30, 0)
+    expect(c.budget).toBe(AUTO_MIN_BUDGET)
+  })
+})
+
+describe('auto controller ceiling', () => {
+  it('stops re-testing a budget that already failed (no stutter every two minutes)', () => {
+    const c = createAutoController(0, AUTO_MIN_BUDGET)
+    const { failures } = feedGpu(c, 1.6e6, 16.6, 25, 600)
+    // One failure finds the ceiling; one retry after it expires.
+    expect(failures).toBeLessThanOrEqual(2)
+    expect(c.budget).toBeGreaterThan(1.6e6 * 0.6)
+  })
+})

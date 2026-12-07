@@ -7,6 +7,7 @@
 import { useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
+import { useDisposeWhenReplaced } from '../lib/useDisposeWhenReplaced'
 import { DeckPipeline } from './DeckPipeline'
 import { DeckScene } from './DeckScene'
 import { createLiveDeckRuntime, createSnapshotDeckRuntime } from './DeckContext'
@@ -52,6 +53,12 @@ function nowSeconds(): number {
   return performance.now() / 1000
 }
 
+const disposePipeline = (pipeline: DeckPipeline) => pipeline.dispose()
+const disposeComposite = (c: { geometry: THREE.BufferGeometry; material: THREE.Material }) => {
+  c.geometry.dispose()
+  c.material.dispose()
+}
+
 export function ProgramRenderer() {
   const gl = useThree((s) => s.gl)
   // R3F reports canvas resizes through `size` and DPR changes through
@@ -94,14 +101,9 @@ export function ProgramRenderer() {
   // Lifetime ONLY. Disposal used to live in the resize effect's cleanup, so
   // every window resize / fullscreen toggle disposed both pipelines and the
   // program went permanently black.
-  useEffect(() => {
-    return () => {
-      pipelineA.dispose()
-      pipelineB.dispose()
-      composite.geometry.dispose()
-      composite.material.dispose()
-    }
-  }, [pipelineA, pipelineB, composite])
+  useDisposeWhenReplaced(pipelineA, disposePipeline)
+  useDisposeWhenReplaced(pipelineB, disposePipeline)
+  useDisposeWhenReplaced(composite, disposeComposite)
 
   useEffect(() => {
     const buf = gl.getDrawingBufferSize(new THREE.Vector2())
@@ -144,8 +146,11 @@ export function ProgramRenderer() {
   // Frame start: advance the transition, then decide which decks are live
   // so every priority-0 deck callback this frame sees the right flag.
   useFrame(() => {
+    usePerformanceStore.getState().pump(nowSeconds())
+    // Re-read: pump() replaces the state object, and a stale `output` left
+    // deck B inactive on the first frame of a fade while the composite
+    // already mixed in its (bar-old) warm-up texture.
     const performance = usePerformanceStore.getState()
-    performance.pump(nowSeconds())
     const out = performance.output
     const warming = performance.loading && !performance.ready
     deckA.active.value = true

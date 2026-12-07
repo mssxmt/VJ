@@ -58,6 +58,11 @@ export interface AutoController {
   windowStart: number
   frames: number
   sumMs: number
+  /** This window's frame intervals (for the low percentile). */
+  intervals: Float32Array
+  /** Low-percentile interval of recent windows — the display's frame period
+   *  shows through as the fastest frames the loop ever gets. */
+  floors: number[]
   slowWindows: number
   fastWindows: number
   /** Timestamp of the last budget change (ms). */
@@ -65,6 +70,14 @@ export interface AutoController {
   /** Up-shift cooldown; doubles every time an up-shift is followed by a drop. */
   upCooldownMs: number
   lastWasUp: boolean
+  /** Budget before the last up-shift — known to hold the frame rate. */
+  lastGood: number
+  /** Up-shifts stay at or below this until ceilingUntil (set when an
+   *  up-shift failed). */
+  ceiling: number
+  ceilingUntil: number
+  /** Display period (ms) whose sub-60 reading has been probed already. */
+  probedPeriod: number
 }
 
 export function createAutoController(nowMs: number, budget = AUTO_START_BUDGET): AutoController {
@@ -73,18 +86,46 @@ export function createAutoController(nowMs: number, budget = AUTO_START_BUDGET):
     windowStart: nowMs,
     frames: 0,
     sumMs: 0,
+    intervals: new Float32Array(MAX_WINDOW_FRAMES),
+    floors: [],
     slowWindows: 0,
     fastWindows: 0,
     lastChange: nowMs,
     upCooldownMs: 6000,
     lastWasUp: false,
+    lastGood: budget,
+    ceiling: Infinity,
+    ceilingUntil: 0,
+    probedPeriod: 0,
   }
 }
 
-const SLOW_MS = 1000 / 52 // sustained < 52 fps → shed pixels
-const FAST_MS = 1000 / 58.5 // sustained ~60 fps → try more pixels
+const MAX_WINDOW_FRAMES = 512
+const FLOOR_WINDOWS = 8
+const PERIOD_60 = 1000 / 60
+/** Refresh periods a display actually runs at below 60 Hz (50 Hz PAL
+ *  projectors, 4K over HDMI 1.4 at 30/25/24 Hz, 48 Hz cinema modes). */
+const SUB_60_PERIODS = [1000 / 50, 1000 / 48, 1000 / 30, 1000 / 25, 1000 / 24]
+const SLOW_RATIO = 1.12 // 60 Hz: < ~53.5 fps sustained → shed pixels
+const FAST_RATIO = 1.04 // 60 Hz: > ~57.7 fps sustained → try more pixels
 const DOWN_FACTOR = 0.72
 const UP_FACTOR = 1.3
+const CEILING_MS = 5 * 60 * 1000
+
+/** The frame period Auto should hold. Faster displays still target 60 fps
+ *  (a 120 Hz panel must not cost half the resolution); a display that can
+ *  only show 50 or 30 fps is judged against its own period — measured
+ *  against 60 fps it read as permanently slow and shed to the floor. A
+ *  steady interval that is no real refresh rate is a slow GPU. */
+export function targetPeriod(floorMs: number): number {
+  if (!(floorMs > PERIOD_60 * FAST_RATIO)) return PERIOD_60
+  return SUB_60_PERIODS.find((p) => Math.abs(floorMs - p) <= p * 0.04) ?? PERIOD_60
+}
+
+function lowPercentile(values: Float32Array, n: number): number {
+  const sorted = values.slice(0, n).sort()
+  return sorted[Math.floor(n * 0.1)]
+}
 
 /**
  * Feed one frame interval. Returns the new budget when it changes, else null.
@@ -92,7 +133,8 @@ const UP_FACTOR = 1.3
  * a single stall can never trigger a down-shift.
  */
 export function autoStep(c: AutoController, frameMs: number, nowMs: number, maxBudget = AUTO_MAX_BUDGET): number | null {
-  if (frameMs > 0 && frameMs < 200 && nowMs - c.lastChange > 1200) {
+  if (frameMs > 0 && frameMs < 200 && nowMs - c.lastChange > 1200 && c.frames < MAX_WINDOW_FRAMES) {
+    c.intervals[c.frames] = frameMs
     c.frames++
     c.sumMs += frameMs
   }
@@ -100,15 +142,20 @@ export function autoStep(c: AutoController, frameMs: number, nowMs: number, maxB
   // A handful of samples is enough: the slowest machines are exactly the
   // ones that deliver few frames per window.
   const avg = c.frames >= 4 ? c.sumMs / c.frames : null
+  if (avg !== null) {
+    c.floors.push(lowPercentile(c.intervals, c.frames))
+    if (c.floors.length > FLOOR_WINDOWS) c.floors.shift()
+  }
   c.windowStart = nowMs
   c.frames = 0
   c.sumMs = 0
   if (avg === null) return null
 
-  if (avg > SLOW_MS) {
+  const period = targetPeriod(Math.min(...c.floors))
+  if (avg > period * SLOW_RATIO) {
     c.slowWindows++
     c.fastWindows = 0
-  } else if (avg < FAST_MS) {
+  } else if (avg < period * FAST_RATIO) {
     c.fastWindows++
     c.slowWindows = 0
   } else {
@@ -119,16 +166,34 @@ export function autoStep(c: AutoController, frameMs: number, nowMs: number, maxB
   // The budget may sit above what the display can use (small window): shed
   // from the EFFECTIVE pixel count, or a down-shift would change nothing.
   const effective = Math.min(c.budget, Math.max(AUTO_MIN_BUDGET, maxBudget))
-  if (c.slowWindows >= 2 && effective > AUTO_MIN_BUDGET) {
-    if (c.lastWasUp) c.upCooldownMs = Math.min(120000, c.upCooldownMs * 2)
-    c.budget = Math.max(AUTO_MIN_BUDGET, effective * DOWN_FACTOR)
+  // A GPU pacing at exactly every other 60 Hz vsync looks like a 30 Hz
+  // display. One probe step tells them apart: if frames then come faster,
+  // the recent floor drops back to 60 Hz and the normal rules take over.
+  const probe = period > PERIOD_60 && c.probedPeriod !== period && c.floors.length >= 2
+  if (period === PERIOD_60) c.probedPeriod = 0
+  if ((c.slowWindows >= 2 || probe) && effective > AUTO_MIN_BUDGET) {
+    const failedUp = !probe && c.lastWasUp
+    if (probe) c.probedPeriod = period
+    if (failedUp) {
+      c.upCooldownMs = Math.min(120000, c.upCooldownMs * 2)
+      // Remember the failure: re-testing it every two minutes forever was a
+      // visible stutter (two buffer reallocations + seconds below target).
+      // Return to the budget that held, and stay there for a while.
+      // (A window that shrank since may leave lastGood above what renders.)
+      c.ceiling = c.lastGood < effective ? c.lastGood : effective * DOWN_FACTOR
+      c.ceilingUntil = nowMs + CEILING_MS
+    }
+    c.budget = Math.max(AUTO_MIN_BUDGET, failedUp ? c.ceiling : effective * DOWN_FACTOR)
     c.slowWindows = 0
+    c.fastWindows = 0
     c.lastChange = nowMs
     c.lastWasUp = false
     return c.budget
   }
-  const cap = Math.min(AUTO_MAX_BUDGET, maxBudget)
+  let cap = Math.min(AUTO_MAX_BUDGET, maxBudget)
+  if (nowMs < c.ceilingUntil) cap = Math.min(cap, c.ceiling)
   if (c.fastWindows >= 4 && c.budget < cap && nowMs - c.lastChange > c.upCooldownMs) {
+    c.lastGood = c.budget
     c.budget = Math.min(cap, c.budget * UP_FACTOR)
     c.fastWindows = 0
     c.lastChange = nowMs

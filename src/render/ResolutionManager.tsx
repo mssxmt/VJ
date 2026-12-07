@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
+  AUTO_MIN_BUDGET,
   AUTO_START_BUDGET,
   TIER_BUDGET,
   autoStep,
@@ -63,6 +64,18 @@ export function ResolutionManager() {
     setAutoBudget(controller.current.budget)
   }, [tier])
 
+  // A lost context renders nothing, so its frames look fast and Auto would
+  // climb straight back into the memory pressure that likely lost it. Hold
+  // during the loss; restore one step lower.
+  const contextLost = useQualityStore((s) => s.contextLost)
+  const contextEpoch = useQualityStore((s) => s.contextEpoch)
+  useEffect(() => {
+    if (contextEpoch === 0 || tier !== 'auto') return
+    const lower = Math.max(AUTO_MIN_BUDGET, controller.current.budget * 0.72)
+    controller.current = createAutoController(performance.now(), lower)
+    setAutoBudget(lower)
+  }, [contextEpoch, tier])
+
   const last = useRef(performance.now())
   const fps = useRef({ frames: 0, start: performance.now() })
   useFrame(() => {
@@ -81,7 +94,7 @@ export function ResolutionManager() {
 
     // A resolution change mid-recording would change the encoded stream's
     // frame size — hold the current budget while REC runs.
-    if (tier !== 'auto' || recorder.recording) return
+    if (tier !== 'auto' || recorder.recording || contextLost) return
     const next = autoStep(controller.current, ms, now, nativeRef.current)
     if (next !== null) setAutoBudget(next)
   }, -3)
