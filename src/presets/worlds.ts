@@ -94,7 +94,9 @@ export const WORLDS: readonly WorldDef[] = [
   },
   // Cool worlds (ice-grey / graphite, per the output-layer design language).
   {
-    id: 'polar-station', name: 'Polar Station',
+    // Not "Station": a library search for the Station object would list this
+    // Stack world too.
+    id: 'polar-array', name: 'Polar Array',
     palette: { main: '#3a4148', accent: '#1c2126', emission: '#cfe6f5' },
     lighting: { ...baseLighting, keyColor: '#e6f2ff', keyIntensity: 3.6, ambient: 0.35, envIntensity: 0.55 },
     backgroundKind: 0, backgroundColors: ['#020305', '#0b1016'], seed: 9137, pattern: 5, partCount: 64, symmetry: 3, camera: 0, cameraHeight: 0.2,
@@ -122,5 +124,49 @@ export const WORLDS: readonly WorldDef[] = [
     lighting: { ...baseLighting, keyColor: '#eaf4ff', keyIntensity: 3.2, ambient: 0.45, envIntensity: 0.7 },
     backgroundKind: 4, backgroundColors: ['#02040a', '#0c1626'], seed: 3517, pattern: 2, partCount: 104, symmetry: 1, camera: 1, cameraHeight: 0.1,
     layer: { kind: 'spectrum', params: { bars: 64, layout: 1, radius: 6, height: 2, width: 0.06, spin: 0.08 }, material: 'emissive', position: [0, -0.5, 0], scale: [1, 1, 1] },
+  },
+  // Second worlds, so every object owns two (16 presets, one pad bank). Each
+  // turns its object's first world around: other layer, camera, background.
+  {
+    id: 'dark-relay', name: 'Dark Relay',
+    palette: { main: '#262c33', accent: '#101317', emission: '#eef4fa' },
+    lighting: { ...baseLighting, keyIntensity: 4.4, fillIntensity: 0.5, ambient: 0.2, envIntensity: 0.6 },
+    backgroundKind: 5, backgroundColors: ['#000001', '#05080d'], seed: 4651, pattern: 1, partCount: 48, symmetry: 1, camera: 2, cameraHeight: 0,
+    layer: { kind: 'rings', params: { count: 4, radius: 10, spread: 0.3, tilt: 0.85, speed: 0.2, react: 0.4 }, material: 'wire', position: [0, 0, 0], scale: [1, 1, 1] },
+  },
+  {
+    id: 'glass-scaffold', name: 'Glass Scaffold',
+    palette: { main: '#1f2b2e', accent: '#0d1416', emission: '#a8ffd6' },
+    lighting: { ...baseLighting, keyColor: '#e8fff4', keyIntensity: 3.4, ambient: 0.4, envIntensity: 0.75 },
+    backgroundKind: 0, backgroundColors: ['#010304', '#081210'], seed: 5733, pattern: 2, partCount: 100, symmetry: 2, camera: 0, cameraHeight: 0.3,
+    layer: { kind: 'terrain', params: { detail: 24, size: 60, height: 0.8, speed: 0.3, rough: 0.3 }, material: 'wire', position: [0, -5, 0], scale: [1, 1, 1] },
+  },
+  {
+    id: 'violet-fracture', name: 'Violet Fracture',
+    palette: { main: '#1e1a2e', accent: '#0c0a16', emission: '#9d8cff' },
+    lighting: { ...baseLighting, keyColor: '#e4dcff', keyIntensity: 4, ambient: 0.3, envIntensity: 0.6 },
+    backgroundKind: 3, backgroundColors: ['#030208', '#120c24'], seed: 6853, pattern: 3, partCount: 60, symmetry: 3, camera: 1, cameraHeight: 0.15,
+    layer: { kind: 'primitives', params: { count: 40, size: 0.25, spread: 14, arrangement: 0, jitter: 0.5, spin: 0.25, pulse: 0.7 }, material: 'chrome', position: [0, 0, 0], scale: [1, 1, 1] },
+  },
+  {
+    id: 'cryo-core', name: 'Cryo Core',
+    palette: { main: '#16252e', accent: '#0a1318', emission: '#62e6ff' },
+    lighting: { ...baseLighting, keyColor: '#d4f6ff', keyIntensity: 3.6, ambient: 0.4, envIntensity: 0.6 },
+    backgroundKind: 2, backgroundColors: ['#00050a', '#06161f'], seed: 7967, pattern: 4, partCount: 70, symmetry: 2, camera: 1, cameraHeight: -0.1,
+    layer: { kind: 'conduits', params: { runs: 9, length: 5, bundle: 2, bore: 0.08, spread: 16, valves: 0.6, pulse: 0.7, speed: 1.4 }, material: 'chrome', position: [0, 0, 0], scale: [1, 1, 1] },
+  },
+  {
+    id: 'bare-metal', name: 'Bare Metal',
+    palette: { main: '#8e99a3', accent: '#4a535c', emission: '#f4f8fb' },
+    lighting: { ...baseLighting, keyIntensity: 3, fillIntensity: 0.8, ambient: 0.3, envIntensity: 0.5 },
+    backgroundKind: 0, backgroundColors: ['#000000', '#0a0c0e'], seed: 8088, pattern: 7, partCount: 96, symmetry: 2, camera: 2, cameraHeight: 0,
+    layer: { kind: 'primitives', params: { count: 36, size: 0.5, spread: 14, arrangement: 1, jitter: 0.3, spin: 0.05, pulse: 0.3 }, material: 'matte', position: [0, -1, 0], scale: [1, 1, 1] },
+  },
+  {
+    id: 'cherenkov', name: 'Cherenkov',
+    palette: { main: '#0f1a2e', accent: '#2a5fbf', emission: '#4f9dff' },
+    lighting: { ...baseLighting, keyColor: '#bcd8ff', keyIntensity: 3.6, fillIntensity: 1.2, ambient: 0.35, envIntensity: 0.55 },
+    backgroundKind: 3, backgroundColors: ['#00020a', '#061230'], seed: 9281, pattern: 8, partCount: 100, symmetry: 1, camera: 2, cameraHeight: 0,
+    layer: { kind: 'swarm', params: { count: 3000, size: 0.07, spread: 10, speed: 1.2, orbit: 0.95, burst: 0.5 }, material: 'emissive', position: [0, 0, 0], scale: [1, 1, 1] },
   },
 ]

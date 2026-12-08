@@ -6,10 +6,11 @@ import { generatePattern } from '../patternGenerators'
 const base: MachineConfig = {
   pattern: 'satellite', seed: 42, complexity: 0.6, partCount: 40, symmetry: 2, scaleSpread: 0.5,
 }
-// The generic suite's seeds plus Mercury Garden's.
-const SEEDS = [1, 42, 777, 2024, 5150, 9998, 2244]
-// Mercury Garden's roles (outro 10 .. drop 64) and the generic extremes.
-const BUDGETS = [4, 10, 14, 40, 64, 120]
+// The generic suite's seeds plus Mercury Garden's and Dark Relay's.
+const SEEDS = [1, 42, 777, 2024, 5150, 9998, 2244, 4651]
+// Mercury Garden's roles (outro 10 .. drop 64), Dark Relay's (outro 12, intro 17,
+// groove 48, wide 58, build 67, drop 77) and the generic extremes.
+const BUDGETS = [4, 10, 12, 14, 17, 40, 48, 58, 64, 67, 77, 120]
 
 const vec = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2])
 const quat = (r: readonly number[]) => new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0], r[1], r[2], 'XYZ'))

@@ -5,6 +5,7 @@
 import { WORLDS, type WorldDef } from './worlds'
 import { createScene } from '../scenes/defaults'
 import { SCENE_PARAMS } from '../control/params'
+import { PATTERN_LABEL, PATTERNS } from '../machine/patterns'
 import type { SceneDocument } from '../scenes/types'
 import type { SecondaryLayer } from '../scenes/types'
 
@@ -91,7 +92,7 @@ const ROLE_MODS: Record<RoleId, (values: Record<string, number>, world: WorldDef
 
 /** Deterministic preset ids: the world/role indices encode directly into a
  *  UUID shape (version/variant nibbles fixed) — no randomness, no collisions
- *  across the 8x8 grid, and never a v4 crypto id. */
+ *  across the worlds x roles grid, and never a v4 crypto id. */
 function presetId(worldIndex: number, roleIndex: number): string {
   const w = worldIndex.toString(16).padStart(7, '0')
   const r = roleIndex.toString(16).padStart(3, '0')
@@ -104,6 +105,23 @@ const PRESET_SCENE_ID = /^[0-9a-f]{7}a-[0-9a-f]{3}b-4000-8000-00000000c0de$/
  *  Scenes users add to the presets project carry random v4 ids instead. */
 export function isPresetSceneId(id: string): boolean {
   return PRESET_SCENE_ID.test(id)
+}
+
+/** Library name: object first, so presets sort and search by object. */
+function presetName(world: WorldDef, roleLabel: string): string {
+  return `${PATTERN_LABEL[PATTERNS[world.pattern]!]} · ${world.name} · ${roleLabel}`
+}
+
+/** Pad face for a shipped preset: role first, then world. A pad fits ~8
+ *  characters a line, the object name pushed both out, and the pad's meta
+ *  line already shows the object code. null for user scenes, renamed copies
+ *  and retired ids — those keep their own names. */
+export function presetPadLabel(scene: Pick<SceneDocument, 'id' | 'name'>): string | null {
+  if (!isPresetSceneId(scene.id)) return null
+  const world = WORLDS[parseInt(scene.id.slice(0, 7), 16)]
+  const role = ROLES[parseInt(scene.id.slice(9, 12), 16)]
+  if (!world || !role || scene.name !== presetName(world, role.label)) return null
+  return `${role.label} · ${world.name}`
 }
 
 /** Fixed-width like presetId: a variable-width hex field overflowed its UUID
@@ -147,7 +165,8 @@ function worldLayer(world: WorldDef, role: RoleId, worldIndex: number): Secondar
 export function buildPreset(worldIndex: number, roleIndex: number): SceneDocument {
   const world = WORLDS[worldIndex]!
   const role = ROLES[roleIndex]!.id
-  const scene = createScene(`${world.name} · ${ROLES[roleIndex]!.label}`)
+  const object = PATTERNS[world.pattern]!
+  const scene = createScene(presetName(world, ROLES[roleIndex]!.label))
   const values: Record<string, number> = Object.fromEntries(SCENE_PARAMS.map((p) => [p.id, scene.values[p.id] ?? p.default]))
   values['machine.seed'] = world.seed
   values['machine.pattern'] = world.pattern
@@ -162,7 +181,7 @@ export function buildPreset(worldIndex: number, roleIndex: number): SceneDocumen
   return {
     ...scene,
     id: presetId(worldIndex, roleIndex),
-    tags: [world.id, role, 'preset'],
+    tags: [object, world.id, role, 'preset'],
     values,
     layers: worldLayer(world, role, worldIndex),
     background: { colors: [...world.backgroundColors] as [string, string], assetId: null },
@@ -171,11 +190,17 @@ export function buildPreset(worldIndex: number, roleIndex: number): SceneDocumen
   }
 }
 
-/** Every preset (worlds x roles), deterministic and in world-major order. */
+export const PRESET_COUNT = WORLDS.length * ROLES.length
+
+/** Every preset (worlds x roles), deterministic, listed object by object
+ *  (PATTERNS order), then world index, then role. The order is display only:
+ *  ids stay (world index, role), so worlds keep appending to WORLDS. */
 export function buildAllPresets(): SceneDocument[] {
+  const worlds = WORLDS.map((world, index) => ({ world, index }))
+    .sort((a, b) => a.world.pattern - b.world.pattern || a.index - b.index)
   const out: SceneDocument[] = []
-  for (let w = 0; w < WORLDS.length; w++) {
-    for (let r = 0; r < ROLES.length; r++) out.push(buildPreset(w, r))
+  for (const { index } of worlds) {
+    for (let r = 0; r < ROLES.length; r++) out.push(buildPreset(index, r))
   }
   return out
 }

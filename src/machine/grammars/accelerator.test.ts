@@ -9,11 +9,11 @@ import { ACCELERATOR_GEOMETRIES } from './acceleratorParts'
 const base: MachineConfig = {
   pattern: 'accelerator', seed: 42, complexity: 0.6, partCount: 100, symmetry: 1, scaleSpread: 0.5,
 }
-// The generic suite's seeds plus the Neon Architecture preset.
-const SEEDS = [1, 42, 777, 2024, 5150, 9998, 3310]
-// Neon Architecture plays at 100; its roles go from 25 (outro) to 120.
+// The generic suite's seeds plus the Neon Architecture and Cherenkov presets.
+const SEEDS = [1, 42, 777, 2024, 5150, 9998, 3310, 9281]
+// Both accelerator worlds play at 100; their roles go from 25 (outro) to 120.
 const BUDGETS = [14, 25, 29, 35, 60, 100, 120]
-// Neon Architecture's roles (presets/scenes.ts scaling its partCount 100):
+// The worlds' roles (presets/scenes.ts scaling partCount 100):
 // outro 25, intro 35, groove/break/detail 100, build/drop/wide 120.
 const ROLE_BUDGETS = [25, 35, 100, 120]
 const X = new THREE.Vector3(1, 0, 0)

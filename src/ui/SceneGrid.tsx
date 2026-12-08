@@ -6,6 +6,7 @@ import { formatPattern } from '../hud/format'
 import { memoryKey, recallFrom } from '../scenes/memory'
 import type { ProjectDocument, SceneDocument } from '../scenes/types'
 import { PAD_DRAG_TYPE, SCENE_DRAG_TYPE } from './dragTypes'
+import { presetPadLabel } from '../presets/scenes'
 
 /** 4x4 pad grid + bank selector. Pads launch through the armed transition;
  *  Assign mode edits the bank (click assigns the selected library scene,
@@ -168,7 +169,7 @@ export function SceneGrid() {
                 onClick={() => padAction(slot)}
                 onKeyDown={(event) => onPadKey(event, slot)}
               >
-                <span className="pad-name">{scene?.name ?? '—'}</span>
+                <span className="pad-name">{scene ? presetPadLabel(scene) ?? scene.name : '—'}</span>
                 {shown && (
                   <small className="pad-meta">
                     {formatPattern(shown.values['machine.pattern'] ?? 0)}{foreign && <span title={foreign}> · ext</span>}

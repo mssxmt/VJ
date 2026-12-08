@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 // static imports for the scale test (no dynamic import in source)
-import { buildAllPresets, buildPreset, isPresetSceneId, presetLayerId, ROLES } from './scenes'
+import { buildAllPresets, buildPreset, isPresetSceneId, presetLayerId, presetPadLabel, ROLES } from './scenes'
 import { WORLDS } from './worlds'
 import { PATTERNS } from '../machine/patterns'
 import { SECONDARY_LAYER_KINDS } from '../visuals/registry'
@@ -58,6 +58,49 @@ describe('preset scenes', () => {
   it('no two worlds share the same pattern + layer + camera combination', () => {
     const combos = WORLDS.map((w) => `${w.pattern}|${w.layer?.kind ?? '-'}|${w.camera}`)
     expect(new Set(combos).size).toBe(WORLDS.length)
+  })
+
+  it('gives every object two worlds: sixteen presets, one pad bank each', () => {
+    PATTERNS.forEach((_, pattern) => {
+      expect(WORLDS.filter((w) => w.pattern === pattern)).toHaveLength(2)
+    })
+  })
+
+  it('names a preset object first, then world, then role', () => {
+    expect(buildPreset(1, 3).name).toBe('Satellite · Mercury Garden · Drop')
+    expect(buildPreset(2, 0).name).toBe('Accelerator · Neon Architecture · Intro')
+  })
+
+  it('labels a preset pad role first, then world: the pad meta line already names the object', () => {
+    expect(presetPadLabel(buildPreset(1, 3))).toBe('Drop · Mercury Garden')
+    expect(presetPadLabel(buildPreset(17, 7))).toBe('Outro · Cherenkov')
+    // A user's scene, a renamed copy and a retired preset keep their own names.
+    expect(presetPadLabel(createScene('Mine'))).toBeNull()
+    expect(presetPadLabel({ ...buildPreset(1, 3), name: 'My drop' })).toBeNull()
+    expect(presetPadLabel({ id: '0000fffa-000b-4000-8000-00000000c0de', name: 'Retired' })).toBeNull()
+  })
+
+  it('lists presets object by object, each run of sixteen being one object in pattern order', () => {
+    const presets = buildAllPresets()
+    const runs: number[] = []
+    for (let i = 0; i < presets.length; i += 16) {
+      const run = new Set(presets.slice(i, i + 16).map((s) => s.values['machine.pattern']))
+      expect(run.size).toBe(1)
+      runs.push([...run][0]!)
+    }
+    expect(runs).toEqual(PATTERNS.map((_, i) => i))
+    // Within an object: world by world, roles in performance order.
+    expect(presets.slice(0, 8).map((s) => s.name.split(' · ')[2])).toEqual(ROLES.map((r) => r.label))
+  })
+
+  it('a library search for an object finds exactly its sixteen presets', () => {
+    const presets = buildAllPresets()
+    for (const object of PATTERNS) {
+      // The library matches the query against name + tags (ui/SceneLibrary.tsx).
+      const hits = presets.filter((s) => `${s.name} ${s.tags.join(' ')}`.toLocaleLowerCase().includes(object))
+      expect(hits).toHaveLength(16)
+      expect(hits.every((s) => PATTERNS[s.values['machine.pattern']!] === object)).toBe(true)
+    }
   })
 
   it('a world\'s presets carry its pattern and framing into the scene values', () => {

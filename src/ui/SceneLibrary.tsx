@@ -5,6 +5,7 @@ import { dispatch } from '../control/commands'
 import { MAX_IMPORT_BYTES } from '../scenes/schema'
 import { SCENE_DRAG_TYPE } from './dragTypes'
 import { isReadOnlyScene } from '../presets'
+import { PRESET_COUNT } from '../presets/scenes'
 
 function confirmDiscard(): boolean {
   return !useSceneStore.getState().dirty
@@ -32,8 +33,9 @@ export function SceneLibrary() {
     && (!search || `${scene.name} ${scene.tags.join(' ')}`.toLocaleLowerCase().includes(search))
   )) ?? []
   // DOM cap: with 1000 scenes every keystroke would build 1000 rows — slice
-  // the visible page and surface the full count instead.
-  const RENDER_CAP = 120
+  // the visible page and surface the full count instead. Never below the
+  // shipped preset count, so the presets project lists whole unsearched.
+  const RENDER_CAP = Math.max(200, PRESET_COUNT)
   const scenes = allMatches.slice(0, RENDER_CAP)
 
   const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
