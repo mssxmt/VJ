@@ -1,5 +1,5 @@
 // Registry for secondary visual layers (families beyond the primary
-// machine/organism surface). Single source of truth for per-kind parameters:
+// machine object surface). Single source of truth for per-kind parameters:
 // the scene schema validates against it, the WorldEditor renders sliders from
 // it, and the family renderers read the keys it defines.
 export type SecondaryLayerKind = 'primitives' | 'swarm' | 'ribbons' | 'rings' | 'spectrum' | 'terrain'

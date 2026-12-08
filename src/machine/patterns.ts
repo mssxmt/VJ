@@ -7,7 +7,7 @@
 
 export type PatternId =
   | 'machine'
-  | 'organism'
+  | 'actuator'
   | 'lattice'
   | 'shard'
   | 'gyro'
@@ -17,7 +17,7 @@ export type PatternId =
 
 /** Index order is persisted in scenes (machine.pattern) — append only. */
 export const PATTERNS: readonly PatternId[] = [
-  'machine', 'organism', 'lattice', 'shard', 'gyro', 'stack', 'spine', 'voxel',
+  'machine', 'actuator', 'lattice', 'shard', 'gyro', 'stack', 'spine', 'voxel',
 ]
 
 export const PATTERN_COUNT = PATTERNS.length
@@ -25,7 +25,7 @@ export const PATTERN_COUNT = PATTERNS.length
 /** HUD vocabulary: three-letter app-native codes. */
 export const PATTERN_CODE: Record<PatternId, string> = {
   machine: 'MCH',
-  organism: 'ORG',
+  actuator: 'ACT',
   lattice: 'LAT',
   shard: 'SHD',
   gyro: 'GYR',
@@ -36,7 +36,7 @@ export const PATTERN_CODE: Record<PatternId, string> = {
 
 export const PATTERN_LABEL: Record<PatternId, string> = {
   machine: 'Machine',
-  organism: 'Organism',
+  actuator: 'Actuator',
   lattice: 'Lattice',
   shard: 'Shard',
   gyro: 'Gyro',

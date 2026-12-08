@@ -26,7 +26,7 @@ describe('formatSeed', () => {
 describe('formatPattern', () => {
   it('maps the machine.pattern index to its three-letter code', () => {
     expect(formatPattern(0)).toBe('MCH')
-    expect(formatPattern(1)).toBe('ORG')
+    expect(formatPattern(1)).toBe('ACT')
     expect(formatPattern(2)).toBe('LAT')
     expect(formatPattern(7)).toBe('VOX')
   })

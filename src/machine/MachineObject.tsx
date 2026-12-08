@@ -376,6 +376,11 @@ export function MachineObject() {
     for (let i = 0; i < flat.length; i++) a[i] = flat[i].part.children.length > 0 ? 1 : 0
     return a
   }, [flat])
+  const poseLinks = useMemo(() => {
+    const a = new Int32Array(flat.length)
+    for (let i = 0; i < flat.length; i++) a[i] = flat[i].part.poseLink ?? -1
+    return a
+  }, [flat])
   const prevPose = useMemo(() => new Uint8Array(flat.length), [flat])
   const convClock = useRef(createConvulsionClock())
   useEffect(() => {
@@ -475,12 +480,12 @@ export function MachineObject() {
 
     // Convulsion: quantized instantaneous reconfiguration on onsets — the
     // Gantz-Graf motion signature. Scatter keeps easing on top of whichever
-    // pose is active. Pose-less patterns (organism) simply never switch.
+    // pose is active. Pose-less parts (anchored hubs, shafts) never switch.
     const convulse = deck.read('machine.convulse')
     if (convulse > 0 && shouldConvulse(convClock.current, state.clock.elapsedTime, audioFrame.onset)) {
       for (let p = 0; p < flat.length; p++) prevPose[p] = poseIdx[p]
       const eventSeed = (Math.floor(config.seed) * 31 + convClock.current.count) >>> 0
-      convulsePoses(poseIdx, poseCounts, copies.length, convulse * 0.5, eventSeed, poseDamp)
+      convulsePoses(poseIdx, poseCounts, copies.length, convulse * 0.5, eventSeed, poseDamp, poseLinks)
       // Stamp only the tracked parts whose copy-0 instance actually switched —
       // HudLayer re-acquires those brackets and leaves the rest locked.
       for (const tp of deck.tracking.parts) {
@@ -550,7 +555,7 @@ export function MachineObject() {
         const off = (1 - Math.pow(1 - en, 3)) * scatterScale * sc.speed
         const pose = fp.poses[poseIdx[ei]] ?? fp.poses[0]
         const punch = 1 + e * r.punch * 0.18 * reactivity
-        // Full affine pose matrix (organism shear survives), punched in the
+        // Full affine pose matrix (any parent shear survives), punched in the
         // part's own frame, offset in the object frame, then orbited by its
         // spin group and placed by its symmetry copy.
         _local.copy(pose.matrix).scale(_punch.set(punch, punch, punch))

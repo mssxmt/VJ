@@ -14,7 +14,7 @@ export interface WorldDef {
   /** background.kind numeric value. */
   backgroundKind: number
   backgroundColors: [string, string]
-  /** Base machine/organism seed per world so silhouettes differ. */
+  /** Base object seed per world so silhouettes differ. */
   seed: number
   /** machine.pattern index (machine/patterns.ts PATTERNS). */
   pattern: number

@@ -32,6 +32,79 @@ const VENT_GEO = (() => {
   return mergeGeometries(fins)!
 })()
 
+/** Spur gear: unit diameter in XZ, axis +Y, 0.12 thick, with a bore. */
+const GEAR_GEO = (() => {
+  const teeth = 14
+  const outer = 0.5
+  const root = 0.41
+  const pitch = (Math.PI * 2) / teeth
+  const shape = new THREE.Shape()
+  for (let k = 0; k < teeth; k++) {
+    const a = k * pitch
+    const pts: [number, number][] = [
+      [root, a], [outer, a + pitch * 0.14], [outer, a + pitch * 0.42], [root, a + pitch * 0.56],
+    ]
+    for (const [i, [r, t]] of pts.entries()) {
+      const x = Math.cos(t) * r
+      const y = Math.sin(t) * r
+      if (k === 0 && i === 0) shape.moveTo(x, y)
+      else shape.lineTo(x, y)
+    }
+  }
+  shape.closePath()
+  const bore = new THREE.Path()
+  bore.absarc(0, 0, 0.12, 0, Math.PI * 2, true)
+  shape.holes.push(bore)
+  const g = new THREE.ExtrudeGeometry(shape, { depth: 0.12, bevelEnabled: false, curveSegments: 12 })
+  g.rotateX(-Math.PI / 2)
+  g.translate(0, -0.06, 0)
+  g.clearGroups()
+  return g
+})()
+
+/** Bolted flange: stepped ring (axis +Y) with eight hex bolt heads. */
+const FLANGE_GEO = (() => {
+  const ring = lathe([[0.14, -0.06], [0.5, -0.06], [0.5, 0.02], [0.45, 0.06], [0.28, 0.06], [0.28, 0.13], [0.14, 0.13], [0.14, -0.06]], 32)
+  const parts: THREE.BufferGeometry[] = [ring]
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8
+    const head = new THREE.CylinderGeometry(0.035, 0.035, 0.04, 6)
+    head.translate(Math.cos(a) * 0.37, 0.08, Math.sin(a) * 0.37)
+    parts.push(head)
+  }
+  return mergeGeometries(parts)!
+})()
+
+/** Hydraulic barrel: unit height along Y, end collars and a rod gland. */
+const PISTON_GEO = lathe(
+  [[0, -0.5], [0.5, -0.5], [0.5, -0.4], [0.43, -0.4], [0.43, 0.34], [0.5, 0.34], [0.5, 0.46], [0.3, 0.46], [0.3, 0.5], [0, 0.5]],
+  20,
+)
+
+/** Joint knuckle: block with a through-pin along local X (the hinge axis). */
+const CLEVIS_GEO = (() => {
+  const block = new THREE.BoxGeometry(0.62, 0.7, 0.62)
+  const pin = new THREE.CylinderGeometry(0.17, 0.17, 1, 12).rotateZ(Math.PI / 2)
+  const capA = new THREE.CylinderGeometry(0.23, 0.23, 0.08, 6).rotateZ(Math.PI / 2).translate(0.5, 0, 0)
+  const capB = capA.clone().translate(-1, 0, 0)
+  return mergeGeometries([block, pin, capA, capB])!
+})()
+
+/** Machined hub housing: faceted shell with an equatorial flange band. */
+const HOUSING_GEO = lathe(
+  [[0, -0.5], [0.22, -0.5], [0.3, -0.45], [0.42, -0.36], [0.48, -0.22], [0.5, -0.08], [0.57, -0.08], [0.57, 0.08],
+    [0.5, 0.08], [0.48, 0.22], [0.42, 0.36], [0.3, 0.45], [0.22, 0.5], [0, 0.5]],
+  16,
+)
+
+/** Two-finger gripper on a wrist block, opening along +Y. */
+const CLAW_GEO = (() => {
+  const wrist = new THREE.BoxGeometry(0.56, 0.3, 0.56)
+  const finger = (side: number) =>
+    new THREE.BoxGeometry(0.12, 0.72, 0.2).translate(0, 0.36, 0).rotateZ(side * 0.32).translate(side * 0.16, 0.12, 0)
+  return mergeGeometries([wrist, finger(1), finger(-1)])!
+})()
+
 /** Hoop lies in the XZ plane (normal +Y) like every lathe ring, so a ring's
  *  spin axis is simply its local Y. */
 const HOOP_GEO = new THREE.TorusGeometry(1, 0.022, 8, 128).rotateX(Math.PI / 2)
@@ -50,12 +123,13 @@ export const PART_GEOMETRIES: Record<RenderedPartType, THREE.BufferGeometry> = {
   cable: tube([[0, -0.4, 0], [0.35, -0.1, 0.15], [0.3, 0.35, -0.15], [-0.1, 0.45, 0.1], [-0.4, 0.2, 0]], 18, 0.045),
   vent: VENT_GEO,
   strut: new THREE.BoxGeometry(1, 1, 1),
-  // organism: smooth, high-segment (no crystalline facets)
-  nucleus: new THREE.IcosahedronGeometry(1.0, 4),
-  blob: new THREE.IcosahedronGeometry(0.7, 3),
-  bulb: new THREE.SphereGeometry(0.35, 24, 18),
-  stalk: tube([[0, -0.5, 0], [0.1, -0.2, 0.05], [-0.08, 0.1, -0.05], [0.05, 0.4, 0.03], [0, 0.5, 0]], 24, 0.06),
-  tendril: tube([[0, -0.6, 0], [0.15, -0.3, 0.1], [-0.15, 0, -0.1], [0.2, 0.3, 0.05], [-0.1, 0.55, -0.08], [0.05, 0.7, 0]], 32, 0.04),
+  // mechanical joints and drives (actuator arms, spine column)
+  housing: HOUSING_GEO,
+  piston: PISTON_GEO,
+  clevis: CLEVIS_GEO,
+  claw: CLAW_GEO,
+  gear: GEAR_GEO,
+  flange: FLANGE_GEO,
   // grammars (patternGenerators.ts): unit-sized so the grammar's scale IS
   // the world size (node radius, rod diameter x length, ring radius...)
   node: new THREE.IcosahedronGeometry(1, 1),
@@ -66,7 +140,6 @@ export const PART_GEOMETRIES: Record<RenderedPartType, THREE.BufferGeometry> = {
   disc: new THREE.CylinderGeometry(0.5, 0.5, 0.08, 48),
   plate: new THREE.BoxGeometry(1, 0.08, 1),
   hexplate: new THREE.CylinderGeometry(0.5, 0.5, 0.1, 6),
-  vertebra: lathe([[0, -0.3], [0.34, -0.3], [0.38, -0.24], [0.24, -0.14], [0.2, 0], [0.24, 0.14], [0.38, 0.24], [0.34, 0.3], [0, 0.3]], 10),
   voxel: new THREE.BoxGeometry(1, 1, 1),
 }
 
@@ -133,16 +206,19 @@ export const PATTERN_STYLES: Record<PatternId, PatternStyle> = {
     trackPreferred: set('antenna', 'ring', 'spike'),
     material: (t) => spec(MACHINE_ACCENT.has(t) ? 'accent' : 'main', MACHINE_ACCENT.has(t) ? 0.32 : 0.2, !MACHINE_SMOOTH.has(t), true),
   },
-  organism: {
-    scatter: 1,
+  actuator: {
+    scatter: 0.8,
     copyMode: 'radial',
-    wireTypes: set(),
-    wireCount: 0,
-    trackPreferred: set('nucleus', 'bulb'),
+    wireTypes: set('housing', 'piston', 'clevis'),
+    wireCount: 8,
+    trackPreferred: set('claw', 'clevis', 'spike'),
     material: (t) =>
-      t === 'stalk' || t === 'tendril'
-        ? spec('accent', 0.3, false, false, 0.7, 0.45)
-        : spec('main', 0.12, false, false, 0.7, 0.6),
+      // Rods are the polished sliding surface — bright, smooth chrome.
+      t === 'rod' ? spec('main', 0.08, false, false, 1.1, 0.35)
+        : t === 'piston' ? spec('main', 0.2, false, true)
+          : t === 'housing' || t === 'greeble' ? spec('main', 0.2, true, true)
+            : t === 'bolt' ? spec('accent', 0.3, false, false)
+              : spec('accent', 0.28, true, t === 'flange'),
   },
   lattice: {
     scatter: 0.55,
@@ -194,10 +270,15 @@ export const PATTERN_STYLES: Record<PatternId, PatternStyle> = {
   spine: {
     scatter: 0.6,
     copyMode: 'ring',
-    wireTypes: set('vertebra'),
+    wireTypes: set('gear', 'flange', 'clevis'),
     wireCount: 10,
-    trackPreferred: set('vertebra'),
-    material: (t) => (t === 'vertebra' ? spec('main', 0.18, true, true) : spec('accent', 0.28, t === 'spike', false)),
+    trackPreferred: set('gear', 'clevis'),
+    material: (t) =>
+      t === 'rod' ? spec('main', 0.08, false, false, 1.1, 0.35)
+        : t === 'gear' ? spec('main', 0.16, true, false)
+          : t === 'flange' || t === 'fin' ? spec('main', 0.2, true, true)
+            : t === 'piston' ? spec('accent', 0.22, false, true)
+              : spec('accent', 0.28, true, false),
   },
   voxel: {
     scatter: 0.5,

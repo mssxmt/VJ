@@ -4,9 +4,9 @@ import * as THREE from 'three'
 import type { MachinePart } from './generate'
 
 export interface WorldPose {
-  /** Full affine world matrix — the render source of truth. Organism children
-   *  sit at continuous rotations under anisotropic stalks/tendrils, which
-   *  shears the world matrix; decompose-to-TRS drops that shear. */
+  /** Full affine world matrix — the render source of truth. A child rotated
+   *  off-axis under an anisotropic parent shears it, and decompose-to-TRS
+   *  drops that shear. */
   matrix: THREE.Matrix4
   pos: THREE.Vector3
   quat: THREE.Quaternion
