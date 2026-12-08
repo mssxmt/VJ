@@ -48,7 +48,7 @@ export const WORLDS: readonly WorldDef[] = [
     palette: { main: '#b9c2cc', accent: '#6e7681', emission: '#d9baff' },
     lighting: { ...baseLighting, keyIntensity: 3.2, ambient: 0.55, envIntensity: 0.7 },
     backgroundKind: 4, backgroundColors: ['#0a0812', '#241a38'], seed: 2244, pattern: 1, partCount: 40, symmetry: 2, camera: 1, cameraHeight: 0.1,
-    layer: { kind: 'ribbons', params: { strands: 10, length: 22, width: 0.1, curl: 1.1, twist: 1.6, speed: 0.4, shimmer: 0.6 }, material: 'chrome', position: [0, 0, -4], scale: [1.4, 1.4, 1.4] },
+    layer: { kind: 'conduits', params: { runs: 7, length: 6, bundle: 3, bore: 0.06, spread: 12, valves: 0.4, pulse: 0.6, speed: 1 }, material: 'chrome', position: [0, 0, 0], scale: [1, 1, 1] },
   },
   {
     id: 'neon-architecture', name: 'Neon Architecture',
@@ -76,7 +76,7 @@ export const WORLDS: readonly WorldDef[] = [
     palette: { main: '#101012', accent: '#050506', emission: '#f2ead8' },
     lighting: { ...baseLighting, keyIntensity: 2.8, ambient: 0.5, envIntensity: 0.55 },
     backgroundKind: 4, backgroundColors: ['#000000', '#17171b'], seed: 6610, pattern: 5, partCount: 60, symmetry: 2, camera: 3, cameraHeight: 0,
-    layer: { kind: 'ribbons', params: { strands: 5, length: 30, width: 0.16, curl: 0.5, twist: 0.4, speed: 0.2, shimmer: 0.25 }, material: 'wire', position: [0, 0, -5], scale: [1.8, 1.8, 1.8] },
+    layer: { kind: 'conduits', params: { runs: 4, length: 8, bundle: 2, bore: 0.05, spread: 14, valves: 0.2, pulse: 0.35, speed: 0.5 }, material: 'wire', position: [0, 0, 0], scale: [1, 1, 1] },
   },
   {
     id: 'solar-dust', name: 'Solar Dust',

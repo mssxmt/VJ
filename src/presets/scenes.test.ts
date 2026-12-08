@@ -48,7 +48,10 @@ describe('preset scenes', () => {
 
   it('worlds cover every object pattern, layer family and camera mode', () => {
     expect(new Set(WORLDS.map((w) => w.pattern))).toEqual(new Set(PATTERNS.map((_, i) => i)))
-    expect(new Set(WORLDS.flatMap((w) => (w.layer ? [w.layer.kind] : [])))).toEqual(new Set(Object.keys(SECONDARY_LAYER_KINDS)))
+    // Ribbons stays a user-pickable family, but no world opens on it: the
+    // organic strands were replaced by plant piping in the mechanical worlds.
+    const featured = Object.keys(SECONDARY_LAYER_KINDS).filter((k) => k !== 'ribbons')
+    expect(new Set(WORLDS.flatMap((w) => (w.layer ? [w.layer.kind] : [])))).toEqual(new Set(featured))
     expect(new Set(WORLDS.map((w) => w.camera))).toEqual(new Set(CAMERA_MODES.map((_, i) => i)))
   })
 

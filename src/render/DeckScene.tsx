@@ -23,6 +23,7 @@ import { Ribbons } from '../visuals/Ribbons'
 import { Halo } from '../visuals/Halo'
 import { Spectrum } from '../visuals/Spectrum'
 import { Terrain } from '../visuals/Terrain'
+import { Conduits } from '../visuals/Conduits'
 import type { SecondaryLayerKind } from '../visuals/registry'
 import type { LayerVisualProps } from '../visuals/types'
 import { DeckContext, type DeckRuntime, type LookSnapshot } from './DeckContext'
@@ -33,6 +34,7 @@ import { ORBIT_RATE, cameraModeFromValue, cameraPose } from '../camera/modes'
 
 const LAYER_COMPONENTS: Record<SecondaryLayerKind, (props: LayerVisualProps) => ReactNode> = {
   primitives: Primitives, swarm: Swarm, ribbons: Ribbons, rings: Halo, spectrum: Spectrum, terrain: Terrain,
+  conduits: Conduits,
 }
 
 // A hashed key (palette.main, keyIntensity, layer ids…) missed every other

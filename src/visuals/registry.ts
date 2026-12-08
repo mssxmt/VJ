@@ -2,7 +2,7 @@
 // machine object surface). Single source of truth for per-kind parameters:
 // the scene schema validates against it, the WorldEditor renders sliders from
 // it, and the family renderers read the keys it defines.
-export type SecondaryLayerKind = 'primitives' | 'swarm' | 'ribbons' | 'rings' | 'spectrum' | 'terrain'
+export type SecondaryLayerKind = 'primitives' | 'swarm' | 'ribbons' | 'rings' | 'spectrum' | 'terrain' | 'conduits'
 
 export interface LayerParamDef {
   id: string
@@ -82,6 +82,19 @@ export const SECONDARY_LAYER_KINDS: Record<SecondaryLayerKind, { label: string; 
       { id: 'height', label: 'Height', min: 0, max: 5, default: 1.8, structural: false },
       { id: 'speed', label: 'Speed', min: 0, max: 3, default: 0.8, structural: false },
       { id: 'rough', label: 'Ridges', min: 0, max: 1, default: 0.5, structural: false },
+    ],
+  },
+  conduits: {
+    label: 'Conduits',
+    params: [
+      { id: 'runs', label: 'Runs', min: 1, max: 14, default: 6, step: 1, structural: true },
+      { id: 'length', label: 'Legs', min: 2, max: 10, default: 6, step: 1, structural: true },
+      { id: 'bundle', label: 'Bundle', min: 1, max: 4, default: 3, step: 1, structural: true },
+      { id: 'bore', label: 'Bore', min: 0.02, max: 0.16, default: 0.07, structural: true },
+      { id: 'spread', label: 'Spread', min: 4, max: 16, default: 10, structural: true },
+      { id: 'valves', label: 'Valves', min: 0, max: 1, default: 0.4, structural: true },
+      { id: 'pulse', label: 'Pulse', min: 0, max: 1, default: 0.6, structural: false },
+      { id: 'speed', label: 'Flow', min: 0, max: 3, default: 1, structural: false },
     ],
   },
 }
