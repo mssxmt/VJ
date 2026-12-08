@@ -8,7 +8,7 @@
 // concentric elbows (inner pipe tighter) and a turn out of it stacks equal
 // elbows — the pipes stay parallel at one spacing all along the route.
 // Runs claim the grid cells they pass through, so no two runs ever cross,
-// and none enters the central cells.
+// and none enters the central core.
 import * as THREE from 'three'
 import { createRng } from '../lib/random'
 
@@ -72,7 +72,11 @@ export interface ConduitLayout {
   valves: ValvePlacement[]
 }
 
-const GRID = 6
+const GRID = 8
+/** Cells per side of the empty core (centred). Half the volume across, so
+ *  the object at the layer origin keeps the middle of the frame: with a
+ *  2-cell core the pipes crossed in front of it from every orbit angle. */
+const CORE = 4
 /** Pipe centre spacing inside a bundle, in bores. */
 export const BUNDLE_GAP = 2.8
 /** Innermost elbow bend radius, in bores (above 1: the tube must not fold). */
@@ -114,7 +118,7 @@ function routeRuns(seed: number, params: ConduitParams): Route[] {
   const key = (c: number[]) => (c[0] * GRID + c[1]) * GRID + c[2]
   // The central cells stay empty: the layer usually sits on the object, and
   // pipes threaded through it read as a clipping fault, not as plant.
-  const core = [GRID / 2 - 1, GRID / 2]
+  const core = Array.from({ length: CORE }, (_, i) => (GRID - CORE) / 2 + i)
   const taken = new Set<number>(core.flatMap((x) => core.flatMap((y) => core.map((z) => key([x, y, z])))))
   const inside = (c: number[]) => c.every((x) => x >= 0 && x < GRID)
   const world = (c: number[]) => new THREE.Vector3(...c.map((x) => (x - (GRID - 1) / 2) * cell))

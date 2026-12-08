@@ -96,12 +96,11 @@ describe('conduit routing', () => {
     }
   })
 
-  it('leaves the central cells empty, so the pipes frame whatever sits at the layer origin', () => {
+  it('leaves the middle half of the volume empty, so the pipes frame whatever sits at the layer origin', () => {
     for (const seed of SEEDS) {
       const layout = layoutConduits(seed, base)
-      const cell = base.spread / 6
       for (const { p } of samples(layout, 0.1)) {
-        expect(Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z))).toBeGreaterThan(cell)
+        expect(Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z))).toBeGreaterThan(base.spread / 4 + layout.bore)
       }
     }
   })

@@ -48,7 +48,7 @@ export const WORLDS: readonly WorldDef[] = [
     palette: { main: '#b9c2cc', accent: '#6e7681', emission: '#d9baff' },
     lighting: { ...baseLighting, keyIntensity: 3.2, ambient: 0.55, envIntensity: 0.7 },
     backgroundKind: 4, backgroundColors: ['#0a0812', '#241a38'], seed: 2244, pattern: 1, partCount: 40, symmetry: 2, camera: 1, cameraHeight: 0.1,
-    layer: { kind: 'conduits', params: { runs: 7, length: 6, bundle: 3, bore: 0.06, spread: 12, valves: 0.4, pulse: 0.6, speed: 1 }, material: 'chrome', position: [0, 0, 0], scale: [1, 1, 1] },
+    layer: { kind: 'conduits', params: { runs: 7, length: 6, bundle: 3, bore: 0.06, spread: 14, valves: 0.4, pulse: 0.6, speed: 1 }, material: 'chrome', position: [0, 0, 0], scale: [1, 1, 1] },
   },
   {
     id: 'neon-architecture', name: 'Neon Architecture',
@@ -60,7 +60,7 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: 'deep-sea', name: 'Deep Sea',
     palette: { main: '#0e2b33', accent: '#071a20', emission: '#5fe8d0' },
-    lighting: { ...baseLighting, keyColor: '#9fffe8', keyIntensity: 2.4, ambient: 0.6, envIntensity: 0.35 },
+    lighting: { ...baseLighting, keyColor: '#9fffe8', keyIntensity: 3.6, ambient: 0.8, envIntensity: 0.5 },
     backgroundKind: 1, backgroundColors: ['#02090e', '#0a3346'], seed: 4420, pattern: 6, partCount: 72, symmetry: 2, camera: 1, cameraHeight: -0.2,
     layer: { kind: 'swarm', params: { count: 2200, size: 0.05, spread: 14, speed: 0.35, orbit: 0.75, burst: 0.3 }, material: 'emissive', position: [0, 0, 0], scale: [1, 1, 1] },
   },
@@ -110,9 +110,11 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: 'graphite-spine', name: 'Graphite Spine',
     palette: { main: '#24282d', accent: '#121417', emission: '#dce8f2' },
-    lighting: { ...baseLighting, keyIntensity: 3, ambient: 0.4, envIntensity: 0.5 },
+    lighting: { ...baseLighting, keyIntensity: 4, ambient: 0.55, envIntensity: 0.65 },
     backgroundKind: 1, backgroundColors: ['#010203', '#0d1117'], seed: 2391, pattern: 6, partCount: 80, symmetry: 2, camera: 3, cameraHeight: 0.15,
-    layer: { kind: 'terrain', params: { detail: 56, size: 30, height: 1.4, speed: 0.5, rough: 0.7 }, material: 'wire', position: [0, 0, 0], scale: [1, 1, 1] },
+    // The station's hanging modules and lowered wings reach below the default
+    // floor; ridges rising through them read as a clipping fault.
+    layer: { kind: 'terrain', params: { detail: 56, size: 30, height: 1.4, speed: 0.5, rough: 0.7 }, material: 'wire', position: [0, -1.6, 0], scale: [1, 1, 1] },
   },
   {
     id: 'ice-lattice', name: 'Ice Lattice',
