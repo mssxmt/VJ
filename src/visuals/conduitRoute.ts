@@ -84,6 +84,17 @@ const INNER_BEND = 1.6
 /** Flange radius in bores: two neighbours at BUNDLE_GAP never touch. */
 export const FLANGE_RADIUS = 1.3
 const FLANGE_THICKNESS = 0.55
+/** Valve body around the pipe, in bores. BUNDLE_GAP leaves 0.1 bore between
+ *  a body and its neighbouring pipe. */
+export const VALVE_BODY_RADIUS = 1.7
+export const VALVE_BODY_LENGTH = 2.6
+/** Along-leg shift of each edge valve, in bores, opposite ways for the two
+ *  edges: at one station the bodies of a two-pipe rack (2 × 1.7 across a
+ *  2.8 gap) overlapped. Every pipe of a rack leaves and enters a leg at the
+ *  same along-leg station, so opposite shifts always separate them. */
+const VALVE_STAGGER = VALVE_BODY_LENGTH / 2 + 0.25
+/** Shortest leg that seats a staggered body clear of both end flanges. */
+const VALVE_LEG = 2 * (VALVE_STAGGER + VALVE_BODY_LENGTH / 2 + FLANGE_THICKNESS)
 /** Share of a cell the widest elbow pair may take. */
 const CELL_FILL = 0.8
 const MAX_STEPS = 3
@@ -219,9 +230,14 @@ export function layoutConduits(seed: number, params: ConduitParams): ConduitLayo
         }
         // Valves ride the bundle's edge pipes, wheels facing out of the rack.
         const edge = bundle === 1 || j === 0 || j === bundle - 1
-        if (valveLegs.has(leg) && edge && length > 6 * bore) {
-          const outward = bundle === 1 ? sides[leg].clone() : sides[leg].clone().multiplyScalar(j === 0 ? -1 : 1)
-          layout.valves.push({ pipe: pipeIndex, segment: segments.length - 1, position: cursor.clone().lerp(to, 0.5), axis: outward })
+        if (valveLegs.has(leg) && edge && length > VALVE_LEG * bore) {
+          const sign = j === 0 ? -1 : 1
+          const position = cursor.clone().lerp(to, 0.5)
+          const outward = sides[leg].clone().multiplyScalar(bundle === 1 ? 1 : sign)
+          // A lone pipe has no rack to face out of: its wheel turns away from the core.
+          if (bundle === 1 && outward.dot(position) < 0) outward.negate()
+          if (bundle > 1) position.addScaledVector(dir, sign * VALVE_STAGGER * bore)
+          layout.valves.push({ pipe: pipeIndex, segment: segments.length - 1, position, axis: outward })
         }
         cursor = to.clone()
       }
@@ -249,6 +265,21 @@ export function layoutConduits(seed: number, params: ConduitParams): ConduitLayo
     }
   })
   return layout
+}
+
+/** How far arc length s can move either way and stay on one straight: the
+ *  distance to the nearer end of its line segment, 0 on an elbow. */
+export function straightReach(path: PipePath, s: number): number {
+  let rest = Math.min(path.length, Math.max(0, s))
+  for (let i = 0; i < path.segments.length; i++) {
+    const seg = path.segments[i]
+    if (rest > seg.length && i < path.segments.length - 1) {
+      rest -= seg.length
+      continue
+    }
+    return seg.kind === 'line' ? Math.max(0, Math.min(rest, seg.length - rest)) : 0
+  }
+  return 0
 }
 
 /** Point and unit tangent at arc length s along a pipe (clamped to its ends). */

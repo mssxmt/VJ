@@ -3,7 +3,7 @@
 // a quarter on each onset, and light pulses that run the routes on the beat.
 // Everything is instanced: straights, flanges and valve bodies share one
 // cylinder mesh, elbows one mesh per bend ratio. Structural params rebuild the
-// layout; per-frame work is O(valves + pulses) and allocation-free.
+// layout; per-frame work is O(valves + pulses × segments) and allocation-free.
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -11,7 +11,10 @@ import { useDeckFrame } from '../render/useDeckFrame'
 import { audioFrame } from '../audio/frame'
 import { createPresetMaterial } from './materials'
 import { SECONDARY_LAYER_KINDS } from './registry'
-import { layoutConduits, pointOnPath, type CylinderPlacement, type ConduitLayout } from './conduitRoute'
+import {
+  VALVE_BODY_LENGTH, VALVE_BODY_RADIUS, layoutConduits, pointOnPath, straightReach,
+  type ConduitLayout, type CylinderPlacement,
+} from './conduitRoute'
 import type { LayerVisualProps } from './types'
 
 const DEFAULTS: Record<string, number> = Object.fromEntries(
@@ -25,6 +28,10 @@ const PULSES_PER_PIPE = 6
 /** Pulse travel in world units per second at speed = 1. */
 const PULSE_RATE = 4
 const PULSE_LENGTH = 0.6
+/** Shortest sleeve half-length, in bores (the sleeve is then as long as the
+ *  pipe is wide): around an elbow a straight sleeve only stays inside the
+ *  bend's tube while it is about that short. */
+const PULSE_MIN = 1
 /** Additive light over chrome needs headroom above 1 to read as a pulse. */
 const PULSE_GLOW = 1.8
 /** Silence still shows the plant working, slower and dimmer. */
@@ -33,9 +40,7 @@ const IDLE_LEVEL = 0.45
 const VALVE_SNAP = 14 // 1/s: a quarter turn lands in ~0.2 s
 const FLANGE_SHADE = 0.55
 const BODY_SHADE = 0.8
-/** Valve body around the pipe, in bores. */
-const BODY_RADIUS = 1.7
-const BODY_LENGTH = 2.6
+const WHITE = new THREE.Color(1, 1, 1)
 
 const CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 14, 1)
 const SLEEVE = new THREE.CylinderGeometry(1, 1, 1, 10, 1)
@@ -70,13 +75,13 @@ function writeCylinders(mesh: THREE.InstancedMesh, pieces: CylinderPlacement[], 
 
 interface Pulse {
   pipe: number
-  /** Launch time (s, deck clock); NaN = free slot. */
-  start: number
+  /** Distance travelled along the pipe; NaN = free slot. Integrated per
+   *  frame rather than derived from launch time × current rate: with the
+   *  latter, lowering Flow pulled finished pulses back onto their routes. */
+  s: number
+  /** Seconds before it starts moving (the launch ripple across runs). */
+  wait: number
   level: number
-}
-
-function inFlight(p: Pulse, t: number, rate: number, length: number): boolean {
-  return (t - p.start) * rate <= length
 }
 
 export function Conduits({ seed, params, palette, material: preset, reactivity }: LayerVisualProps) {
@@ -121,8 +126,8 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
     return {
       position: v.position,
       quaternion: new THREE.Quaternion().setFromUnitVectors(_up, line.kind === 'line' ? line.dir : _up),
-      length: BODY_LENGTH * layout.bore,
-      radius: BODY_RADIUS * layout.bore,
+      length: VALVE_BODY_LENGTH * layout.bore,
+      radius: VALVE_BODY_RADIUS * layout.bore,
     }
   }), [layout])
   const pipeCount = layout.straights.length + layout.flanges.length + bodies.length
@@ -131,7 +136,7 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
 
   const motion = useMemo(() => ({
     pulses: Array.from({ length: layout.pipes.length * PULSES_PER_PIPE }, (_, i): Pulse => ({
-      pipe: Math.floor(i / PULSES_PER_PIPE), start: Number.NaN, level: 0,
+      pipe: Math.floor(i / PULSES_PER_PIPE), s: Number.NaN, wait: 0, level: 0,
     })),
     lastOnset: audioFrame.onsetId,
     lastLaunch: -Infinity,
@@ -154,8 +159,12 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
       group.elbows.forEach((e, i) => {
         _s.setScalar(layout.bore)
         mesh.setMatrixAt(i, _m.compose(e.center, e.quaternion, _s))
+        // Every mesh on the shared material carries instance colours: a mix
+        // of meshes with and without them recompiles the program per draw.
+        mesh.setColorAt(i, WHITE)
       })
       mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     })
     const valves = valveRef.current
     valves.count = layout.valves.length
@@ -163,12 +172,14 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
       _s.setScalar(layout.bore)
       valves.setMatrixAt(i, _m.compose(v.position, motion.valveQuats[i], _s))
     })
+    for (let i = 0; i < valveCount; i++) valves.setColorAt(i, WHITE)
     valves.instanceMatrix.needsUpdate = true
+    if (valves.instanceColor) valves.instanceColor.needsUpdate = true
     const sleeves = pulseRef.current
     _m.makeScale(0, 0, 0)
     for (let i = 0; i < pulseCount; i++) sleeves.setMatrixAt(i, _m)
     sleeves.instanceMatrix.needsUpdate = true
-  }, [layout, elbowGroups, motion, bodies, pipeCount, pulseCount])
+  }, [layout, elbowGroups, motion, bodies, pipeCount, valveCount, pulseCount])
 
   useDeckFrame((state, delta) => {
     const t = state.clock.elapsedTime
@@ -182,11 +193,11 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
       motion.angle += step
       const valves = valveRef.current
       _spin.setFromAxisAngle(_up, motion.angle)
-      layout.valves.forEach((v, i) => {
+      _s.setScalar(layout.bore)
+      for (let i = 0; i < layout.valves.length; i++) {
         _q.copy(motion.valveQuats[i]).multiply(_spin)
-        _s.setScalar(layout.bore)
-        valves.setMatrixAt(i, _m.compose(v.position, _q, _s))
-      })
+        valves.setMatrixAt(i, _m.compose(layout.valves[i].position, _q, _s))
+      }
       valves.instanceMatrix.needsUpdate = true
     }
 
@@ -202,9 +213,10 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
         const path = layout.pipes[pipe]
         for (let k = 0; k < PULSES_PER_PIPE; k++) {
           const slot = motion.pulses[pipe * PULSES_PER_PIPE + k]
-          if (inFlight(slot, t, rate, path.length)) continue
+          if (!Number.isNaN(slot.s)) continue
           // Runs launch in a short ripple, not all on one frame.
-          slot.start = t + path.run * 0.04
+          slot.s = 0
+          slot.wait = path.run * 0.04
           slot.level = level
           break
         }
@@ -216,17 +228,21 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
     for (let i = 0; i < motion.pulses.length; i++) {
       const p = motion.pulses[i]
       const path = layout.pipes[p.pipe]
-      const s = (t - p.start) * rate
-      if (!(s >= 0 && s <= path.length) || gain <= 0) {
+      if (p.wait > 0) p.wait -= dt
+      else if (!Number.isNaN(p.s)) p.s += rate * dt
+      if (p.s > path.length) p.s = Number.NaN
+      if (Number.isNaN(p.s) || p.wait > 0 || gain <= 0) {
         sleeves.setMatrixAt(i, _m.makeScale(0, 0, 0))
         continue
       }
-      pointOnPath(path, s, _p, _t)
+      pointOnPath(path, p.s, _p, _t)
       _q.setFromUnitVectors(_up, _t)
-      _s.set(layout.bore * 1.35, PULSE_LENGTH, layout.bore * 1.35)
+      // Shrinks into elbows and the open ends instead of cutting across them.
+      const reach = Math.min(PULSE_LENGTH / 2, Math.max(PULSE_MIN * layout.bore, straightReach(path, p.s)))
+      _s.set(layout.bore * 1.35, 2 * reach, layout.bore * 1.35)
       sleeves.setMatrixAt(i, _m.compose(_p, _q, _s))
       // Fades toward the end of its route.
-      sleeves.setColorAt(i, _c.setScalar(p.level * gain * (1 - 0.6 * (s / path.length))))
+      sleeves.setColorAt(i, _c.setScalar(p.level * gain * (1 - 0.6 * (p.s / path.length))))
     }
     sleeves.instanceMatrix.needsUpdate = true
     if (sleeves.instanceColor) sleeves.instanceColor.needsUpdate = true
