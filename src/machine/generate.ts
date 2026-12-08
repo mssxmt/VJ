@@ -19,11 +19,9 @@ export type PartType =
   | 'vent'
   | 'strut'
   // mechanical joints and drives
-  | 'housing'
   | 'piston'
   | 'clevis'
   | 'claw'
-  | 'gear'
   | 'flange'
   // pattern vocabularies beyond machine (see patternGenerators.ts)
   | 'anchor' // invisible root: lets a grammar place every part freely

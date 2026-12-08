@@ -28,36 +28,6 @@ const VENT_GEO = (() => {
   return mergeGeometries(fins)!
 })()
 
-/** Spur gear: unit diameter in XZ, axis +Y, 0.12 thick, with a bore. */
-const GEAR_GEO = (() => {
-  const teeth = 14
-  const outer = 0.5
-  const root = 0.41
-  const pitch = (Math.PI * 2) / teeth
-  const shape = new THREE.Shape()
-  for (let k = 0; k < teeth; k++) {
-    const a = k * pitch
-    const pts: [number, number][] = [
-      [root, a], [outer, a + pitch * 0.14], [outer, a + pitch * 0.42], [root, a + pitch * 0.56],
-    ]
-    for (const [i, [r, t]] of pts.entries()) {
-      const x = Math.cos(t) * r
-      const y = Math.sin(t) * r
-      if (k === 0 && i === 0) shape.moveTo(x, y)
-      else shape.lineTo(x, y)
-    }
-  }
-  shape.closePath()
-  const bore = new THREE.Path()
-  bore.absarc(0, 0, 0.12, 0, Math.PI * 2, true)
-  shape.holes.push(bore)
-  const g = new THREE.ExtrudeGeometry(shape, { depth: 0.12, bevelEnabled: false, curveSegments: 12 })
-  g.rotateX(-Math.PI / 2)
-  g.translate(0, -0.06, 0)
-  g.clearGroups()
-  return g
-})()
-
 /** Bolted flange: stepped ring (axis +Y) with eight hex bolt heads. */
 const FLANGE_GEO = (() => {
   const ring = lathe([[0.14, -0.06], [0.5, -0.06], [0.5, 0.02], [0.45, 0.06], [0.28, 0.06], [0.28, 0.13], [0.14, 0.13], [0.14, -0.06]], 32)
@@ -87,13 +57,6 @@ const CLEVIS_GEO = (() => {
   return mergeGeometries([block, pin, capA, capB])!
 })()
 
-/** Machined hub housing: faceted shell with an equatorial flange band. */
-const HOUSING_GEO = lathe(
-  [[0, -0.5], [0.22, -0.5], [0.3, -0.45], [0.42, -0.36], [0.48, -0.22], [0.5, -0.08], [0.57, -0.08], [0.57, 0.08],
-    [0.5, 0.08], [0.48, 0.22], [0.42, 0.36], [0.3, 0.45], [0.22, 0.5], [0, 0.5]],
-  16,
-)
-
 /** Two-finger gripper on a wrist block, opening along +Y. */
 const CLAW_GEO = (() => {
   const wrist = new THREE.BoxGeometry(0.56, 0.3, 0.56)
@@ -121,11 +84,9 @@ const BASE_GEOMETRIES: Record<Exclude<RenderedPartType, SatellitePartType | Stat
   vent: VENT_GEO,
   strut: new THREE.BoxGeometry(1, 1, 1),
   // mechanical joints and drives
-  housing: HOUSING_GEO,
   piston: PISTON_GEO,
   clevis: CLEVIS_GEO,
   claw: CLAW_GEO,
-  gear: GEAR_GEO,
   flange: FLANGE_GEO,
   // grammars (patternGenerators.ts): unit-sized so the grammar's scale IS
   // the world size (node radius, rod diameter x length, ring radius...)

@@ -3,6 +3,7 @@ import { countParts, type MachineConfig, type MachinePart, type PartType } from 
 import { generatePattern } from './patternGenerators'
 import { flatten } from './flatten'
 import { PATTERNS, type PatternId } from './patterns'
+import { PART_GEOMETRIES } from './partStyles'
 
 const base: Omit<MachineConfig, 'pattern'> = {
   seed: 42, complexity: 0.6, partCount: 40, symmetry: 2, scaleSpread: 0.5,
@@ -108,6 +109,20 @@ describe.each(GRAMMARS)('grammar %s', (pattern) => {
 })
 
 describe('pattern vocabularies', () => {
+  it('emits every part type it builds a geometry for: no dead vocabulary', () => {
+    const used = new Set<string>()
+    for (const pattern of PATTERNS) {
+      for (const seed of SEEDS) {
+        for (const complexity of [0, 0.6, 1]) {
+          for (const partCount of [4, 13, 40, 80, 120]) {
+            walk(generatePattern({ ...base, pattern, seed, complexity, partCount }), (p) => used.add(p.type))
+          }
+        }
+      }
+    }
+    expect(Object.keys(PART_GEOMETRIES).filter((type) => !used.has(type))).toEqual([])
+  })
+
   const dominant = (pattern: PatternId): PartType => {
     const counts = typeCounts(generatePattern({ ...base, pattern, partCount: 60 }))
     counts.delete('anchor')
