@@ -101,6 +101,9 @@ export function generateStation(config: MachineConfig): MachinePart {
   }))
   const dishAims = shuffled([-2, -1, 0, 1, 2].flatMap((az) => [-1, 0, 1, 2].map((el) => [az * STEP, el * STEP] as const)))
   const armSeed = Math.floor(look() * 0x100000000)
+  const radiatorPlan = { count: pick(look, [2, 3, 3]), panels: pick(look, [2, 3]) }
+  const moduleBands = Array.from({ length: 6 }, () => pick(look, [0, 0, 1]))
+  const armBand = pick(look, [3, 4])
 
   // --- Plan: budget in priority order ---------------------------------------
   let nb = Math.round(3 + R * 0.07)
@@ -194,8 +197,8 @@ export function generateStation(config: MachineConfig): MachinePart {
   const sites: number[] = []
   for (let k = -Math.floor(reach / (L / 2)); k * (L / 2) <= reach; k++) sites.push(k * (L / 2))
   const freeSites = (rads: number[]) => sites.filter((s) => rads.every((r) => Math.abs(s - r) >= 0.5))
-  const radWanted = R < 25 ? 1 : R < 60 ? 2 : pick(rng, [2, 3, 3])
-  const panelsEach = R < 25 ? 1 : R < 60 ? 2 : pick(rng, [2, 3])
+  const radWanted = R < 25 ? 1 : R < 60 ? 2 : radiatorPlan.count
+  const panelsEach = R < 25 ? 1 : R < 60 ? 2 : radiatorPlan.panels
   const radiators: { x: number; panels: number }[] = []
   for (const x of pickDistinct(rng, bayX.filter((b) => Math.abs(b) <= reach), nb)) {
     if (radiators.length >= radWanted) break
@@ -298,7 +301,7 @@ export function generateStation(config: MachineConfig): MachinePart {
     }
   }
 
-  for (const leaf of leaves) {
+  for (const [i, leaf] of leaves.entries()) {
     const frames = leaf.ports.map((p) => place(p.node.clone().addScaledVector(p.dir, RN), basis(p.side, p.dir)))
     const len = leaf.len
     const pieces: Piece[] = [carried('stnModule', [2 * RM, len, 2 * RM], place(v(0, len / 2, 0)), frames)]
@@ -309,7 +312,7 @@ export function generateStation(config: MachineConfig): MachinePart {
     ]
     pieces.push(...riders.slice(0, leaf.riders))
     const escape = leaf.ports.reduce((a, p) => a.add(p.dir), v(0, -1, 0)).normalize()
-    emit(pieces, { band: pick(rng, [0, 0, 1]), escape, cohort: cohorts++, link: true })
+    emit(pieces, { band: moduleBands[i], escape, cohort: cohorts++, link: true })
   }
 
   // Radiators: a joint flange with a stack of panels, optionally fanned.
@@ -363,7 +366,7 @@ export function generateStation(config: MachineConfig): MachinePart {
     const types: PartType[] = ['stnCarriage', 'clevis', 'piston', 'clevis', 'rod', 'clevis', 'claw']
     const scales: Vec3[] = [[0.3, hc, 2 * HS], [cs, cs, cs], [0.12, l1, 0.12], [cs, cs, cs], [0.08, l2, 0.08], [cs * 0.8, cs * 0.8, cs * 0.8], [0.2, 0.2, 0.2]]
     emit(types.map((type, i) => ({ type, scale: scales[i], at: poses.map((p) => p[i]) })), {
-      band: pick(rng, [3, 4]), escape: Y.clone(), cohort: cohorts++, link: true,
+      band: armBand, escape: Y.clone(), cohort: cohorts++, link: true,
     })
   }
 

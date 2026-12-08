@@ -237,22 +237,27 @@ describe('station grammar', () => {
     })
   })
 
-  it('keeps its character across the budgets of one world: a larger role grows the build-out, never a different station', () => {
+  it('keeps its character across the role budgets of one world: a larger role grows the build-out, never a different station', () => {
+    // partCount per role (src/presets/scenes.ts) for Deep Sea (4420) and Graphite Spine (2391).
+    const ROLE_BUDGETS: Record<number, number[]> = { 4420: [18, 25, 72, 86, 101, 115], 2391: [20, 28, 80, 96, 112, 120] }
+    const ofType = (list: MachinePart[], type: string) => list.filter((p) => p.type === type)
+    const leafBands = (list: MachinePart[]) => ofType(list, 'stnModule').filter((p) => p.poses).map((p) => p.reactivity.band)
     for (const seed of SEEDS) {
-      const parts = (partCount: number) => generatePattern({ ...base, seed, partCount }).children
-      const ofType = (list: MachinePart[], type: string) => list.filter((p) => p.type === type)
-      const small = parts(40)
-      for (const partCount of [72, 86, 115]) {
-        const large = parts(partCount)
+      const builds = (ROLE_BUDGETS[seed] ?? ROLE_BUDGETS[4420]).map((partCount) => generatePattern({ ...base, seed, partCount }).children)
+      for (let i = 1; i < builds.length; i++) {
+        const [small, large] = [builds[i - 1], builds[i]]
         const wings = ofType(large, 'stnWing')
         expect(wings.length).toBe(ofType(small, 'stnWing').length)
-        ofType(small, 'stnWing').forEach((w, i) => {
-          expect(wings[i].scale).toEqual(w.scale)
+        ofType(small, 'stnWing').forEach((w, k) => {
+          expect(wings[k].scale).toEqual(w.scale)
           // A larger budget may add a feathering step, never change one.
-          w.poses!.forEach((pose, k) => expect(wings[i].poses![k].rotation).toEqual(pose.rotation))
+          w.poses!.forEach((pose, j) => expect(wings[k].poses![j].rotation).toEqual(pose.rotation))
         })
-        const panel = ofType(small, 'stnRadiator')[0]
-        expect(ofType(large, 'stnRadiator')[0].scale).toEqual(panel.scale)
+        const panels = ofType(small, 'stnRadiator')
+        if (panels.length > 0) expect(ofType(large, 'stnRadiator')[0].scale).toEqual(panels[0].scale)
+        expect(ofType(large, 'stnRadiator').length).toBeGreaterThanOrEqual(panels.length)
+        // Modules a larger role adds come after the shared ones, which keep their band.
+        expect(leafBands(large).slice(0, leafBands(small).length)).toEqual(leafBands(small))
       }
     }
   })
