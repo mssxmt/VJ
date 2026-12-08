@@ -218,7 +218,11 @@ describe('mechanical actuator and spine', () => {
 
   it('moves a spine disc and everything it carries as one rigid assembly', () => {
     for (const seed of SEEDS) {
-      const assemblies = linked(generatePattern({ ...base, pattern: 'spine', seed, partCount: 60 }))
+      const root = generatePattern({ ...base, pattern: 'spine', seed, partCount: 60 })
+      const assemblies = new Map<number, MachinePart[]>()
+      for (const p of root.children) {
+        if (p.cohort !== undefined) assemblies.set(p.cohort, [...(assemblies.get(p.cohort) ?? []), p])
+      }
       expect(assemblies.size).toBeGreaterThan(0)
       for (const parts of assemblies.values()) {
         expect(parts.filter((p) => p.type === 'gear' || p.type === 'flange')).toHaveLength(1)
@@ -231,6 +235,132 @@ describe('mechanical actuator and spine', () => {
           }
         }
       }
+    }
+  })
+
+  const SPINE_SEEDS = [...SEEDS, 2391, 4420]
+  const discsOf = (root: MachinePart) => root.children.filter((p) => p.type === 'gear' || p.type === 'flange')
+  const centre = (p: MachinePart, k: number) => new THREE.Vector3(...p.poses![k].position)
+
+  it.each([40, 80, 120])('never lets two spine discs meet, whatever poses they take (partCount=%i)', (partCount) => {
+    for (const seed of SPINE_SEEDS) {
+      const discs = discsOf(generatePattern({ ...base, pattern: 'spine', seed, partCount }))
+      expect(discs.length).toBeGreaterThan(2)
+      for (let i = 0; i < discs.length; i++) {
+        for (let j = i + 1; j < discs.length; j++) {
+          const a = discs[i]
+          const b = discs[j]
+          for (let ka = 0; ka < a.poses!.length; ka++) {
+            for (let kb = 0; kb < b.poses!.length; kb++) {
+              // Linked parts always take the same pose.
+              if (a.poseLink === b.poseLink && ka !== kb) continue
+              // A flange is 0.25 thick (hub included), a gear 0.19.
+              expect(centre(a, ka).distanceTo(centre(b, kb))).toBeGreaterThanOrEqual(0.25)
+            }
+          }
+        }
+      }
+    }
+  })
+
+  it.each([40, 80, 120])('keeps every spine disc clear of the knuckles in every pose (partCount=%i)', (partCount) => {
+    for (const seed of SPINE_SEEDS) {
+      const root = generatePattern({ ...base, pattern: 'spine', seed, partCount })
+      const pivots = root.children.filter((p) => p.type === 'clevis').map((p) => new THREE.Vector3(...p.position))
+      for (const disc of discsOf(root)) {
+        for (let k = 0; k < disc.poses!.length; k++) {
+          const c = centre(disc, k)
+          const axis = axisY(disc.poses![k].rotation)
+          for (const pivot of pivots) {
+            const offset = c.clone().sub(pivot)
+            if (offset.length() > 0.9) continue
+            // Knuckle block reaches 0.18 along a link, the disc 0.12 toward it.
+            expect(Math.abs(offset.dot(axis))).toBeGreaterThanOrEqual(0.3)
+          }
+        }
+      }
+    }
+  })
+
+  it('indexes spine discs by a turn that is no symmetry of their teeth, bolts or carriers', () => {
+    for (const seed of SPINE_SEEDS) {
+      const root = generatePattern({ ...base, pattern: 'spine', seed, partCount: 80 })
+      for (const disc of discsOf(root)) {
+        const rest = new THREE.Quaternion().setFromEuler(new THREE.Euler(...disc.rotation, 'XYZ'))
+        const turns = disc.poses!.slice(1).filter((pose) => centre(disc, 0).distanceTo(new THREE.Vector3(...pose.position)) < 1e-6)
+        expect(turns.length).toBeGreaterThan(0)
+        for (const pose of turns) {
+          const angle = rest.angleTo(new THREE.Quaternion().setFromEuler(new THREE.Euler(...pose.rotation, 'XYZ')))
+          // 14 teeth, 8 bolt heads, carriers in 90° / 45° rings.
+          const symmetry = disc.type === 'gear' ? (2 * Math.PI) / 14 : Math.PI / 4
+          const phase = angle / symmetry - Math.round(angle / symmetry)
+          expect(Math.abs(phase)).toBeGreaterThan(0.1)
+          expect(Math.abs(angle / (Math.PI / 2) - Math.round(angle / (Math.PI / 2)))).toBeGreaterThan(0.1)
+        }
+      }
+    }
+  })
+
+  it.each([6, 7, 8, 40, 120])('moves every part of an actuator arm in every alternate pose (partCount=%i)', (partCount) => {
+    for (const seed of SEEDS) {
+      for (const parts of linked(generatePattern({ ...base, pattern: 'actuator', seed, partCount })).values()) {
+        for (const p of parts) {
+          const poses = p.poses!.map((pose) => [...pose.position, ...pose.rotation])
+          for (let a = 0; a < poses.length; a++) {
+            for (let b = a + 1; b < poses.length; b++) {
+              expect(Math.max(...poses[a].map((x, i) => Math.abs(x - poses[b][i])))).toBeGreaterThan(1e-3)
+            }
+          }
+        }
+      }
+    }
+  })
+
+  it.each([24, 40, 56, 64, 120])('keeps actuator arms out of the turning flange in every pose (partCount=%i)', (partCount) => {
+    for (const seed of [...SEEDS, 2244, 11, 12, 13]) {
+      const root = generatePattern({ ...base, pattern: 'actuator', seed, partCount })
+      const housing = root.children.find((p) => p.type === 'housing')!
+      const flange = root.children.find((p) => p.type === 'flange' && p.spin)
+      if (!flange) continue
+      // Flange profile spans y -0.06..0.13 and radius 0.5 (unit), scaled.
+      const reach = flange.scale[0] / 2
+      const lo = -0.06 * flange.scale[1]
+      const hi = 0.13 * flange.scale[1]
+      const shell = housing.scale[0] / 2
+      for (const p of root.children) {
+        if ((p.type !== 'piston' && p.type !== 'rod') || !p.poses) continue
+        const r = p.scale[0] / 2
+        for (const pose of p.poses) {
+          const axis = axisY(pose.rotation)
+          for (let s = -0.5; s <= 0.5; s += 0.05) {
+            const q = new THREE.Vector3(...pose.position).add(axis.clone().multiplyScalar(s * p.scale[1]))
+            const radial = Math.hypot(q.x, q.z)
+            const inside = radial > shell && radial < reach + r && q.y > lo - r && q.y < hi + r
+            expect(inside).toBe(false)
+          }
+        }
+      }
+    }
+  })
+
+  it.each([40, 64, 120])('bolts each actuator housing stud on its own spot (partCount=%i)', (partCount) => {
+    for (const seed of SEEDS) {
+      const root = generatePattern({ ...base, pattern: 'actuator', seed, partCount })
+      const spots = root.children.filter((p) => p.type === 'bolt').map((p) => p.position.map((x) => x.toFixed(4)).join())
+      expect(new Set(spots).size).toBe(spots.length)
+    }
+  })
+})
+
+describe.each(GRAMMARS)('grammar %s pose links', (pattern) => {
+  it.each([6, 13, 40, 80, 120])('gives every part of a poseLink group the same number of poses (partCount=%i)', (partCount) => {
+    for (const seed of SEEDS) {
+      const groups = new Map<number, Set<number>>()
+      for (const p of generatePattern({ ...base, pattern, seed, partCount }).children) {
+        if (p.poseLink === undefined) continue
+        groups.set(p.poseLink, (groups.get(p.poseLink) ?? new Set()).add(p.poses?.length ?? 0))
+      }
+      for (const counts of groups.values()) expect(counts.size).toBe(1)
     }
   })
 })

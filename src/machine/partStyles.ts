@@ -75,8 +75,15 @@ const FLANGE_GEO = (() => {
   return mergeGeometries(parts)!
 })()
 
+/** Lathe with a crease at every profile corner. LatheGeometry averages the
+ *  normals of the two segments meeting at a point, which rounds a smooth-
+ *  shaded collar into a bulge; a zero-length segment between two copies of
+ *  the corner gives each copy its own segment's normal. */
+const sharpLathe = (pts: readonly [number, number][], segments: number) =>
+  lathe(pts.flatMap((p, i) => (i === 0 || i === pts.length - 1 ? [p] : [p, p])), segments)
+
 /** Hydraulic barrel: unit height along Y, end collars and a rod gland. */
-const PISTON_GEO = lathe(
+const PISTON_GEO = sharpLathe(
   [[0, -0.5], [0.5, -0.5], [0.5, -0.4], [0.43, -0.4], [0.43, 0.34], [0.5, 0.34], [0.5, 0.46], [0.3, 0.46], [0.3, 0.5], [0, 0.5]],
   20,
 )
@@ -101,7 +108,7 @@ const HOUSING_GEO = lathe(
 const CLAW_GEO = (() => {
   const wrist = new THREE.BoxGeometry(0.56, 0.3, 0.56)
   const finger = (side: number) =>
-    new THREE.BoxGeometry(0.12, 0.72, 0.2).translate(0, 0.36, 0).rotateZ(side * 0.32).translate(side * 0.16, 0.12, 0)
+    new THREE.BoxGeometry(0.12, 0.72, 0.2).translate(0, 0.36, 0).rotateZ(-side * 0.32).translate(side * 0.16, 0.12, 0)
   return mergeGeometries([wrist, finger(1), finger(-1)])!
 })()
 
@@ -277,7 +284,9 @@ export const PATTERN_STYLES: Record<PatternId, PatternStyle> = {
       t === 'rod' ? spec('main', 0.08, false, false, 1.1, 0.35)
         : t === 'gear' ? spec('main', 0.16, true, false)
           : t === 'flange' || t === 'fin' ? spec('main', 0.2, true, true)
-            : t === 'piston' ? spec('accent', 0.22, false, true)
+            // Barrels in the dark accent vanished against the background and
+            // left their bright rods floating free of the discs.
+            : t === 'piston' ? spec('main', 0.2, false, true)
               : spec('accent', 0.28, true, false),
   },
   voxel: {

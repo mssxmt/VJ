@@ -567,23 +567,51 @@ export function generateStack(config: MachineConfig): MachinePart {
 
 // --- spine: an articulated drive column -------------------------------------
 // The vertebral S-curve rebuilt as machinery: straight shaft links joined by
-// knuckles that bend by whole 15° steps, with gears and bolted flanges keyed
-// onto the shafts (tapering tail-ward). Each disc carries a pair of hydraulic
-// struts (gears) or cooling fins (flanges). A disc and everything it carries
-// share a poseLink, and every alternate is a rigid move of that assembly —
-// slid along its shaft to a fixed stop or indexed a quarter turn — so the
-// column re-configures like a mechanism instead of shedding parts.
+// knuckles that bend by whole 15° steps. Each shaft carries a carriage of
+// gears and bolted flanges (tapering tail-ward) joined by spacer sleeves;
+// gears carry hydraulic struts swept tail-ward, flanges radial cooling fins.
+// A carriage shares one poseLink and every alternate is a legal move of it —
+// slid along its shaft to a stop, or indexed with gears and flanges turning
+// against each other — so the column re-configures like a mechanism. Discs
+// sit far enough apart that no pose brings two together, and the stops keep
+// every disc clear of the knuckles.
+// (Sliding each disc on its own clock was the first version: once the
+// knuckles are cleared, a link only has room for one disc that can slide
+// without hitting its neighbour, so discs either collided or thinned out.)
 
 const KNUCKLE_STEP = Math.PI / 12
+/** Disc assembly reach along its shaft: toward the link end the flange hub
+ *  (0.169), toward the link start the fins (0.1) or the gear face (0.096). */
+const DISC_FORE = 0.17
+const DISC_AFT = 0.12
+/** Centre spacing on a carriage: both reaches plus a visible gap. */
+const DISC_PITCH = 0.3
+/** Knuckle block half-length along a link (the block sits on the bisector). */
+const KNUCKLE_REACH = 0.18
+const SLIDE_MIN = 0.1
+const SLIDE_MAX = 0.22
+/** A sixth of a turn: no multiple of the 14 teeth, the 8 bolt heads or the
+ *  22.5° carrier grid, so an indexed disc never lands on its own outline (a
+ *  quarter turn did, for every 4-carrier disc and every bare flange). */
+const INDEX_TURN = Math.PI / 3
+/** Carrier pairs fill the 90° spots first, then the diagonals between. */
+const CARRIER_RINGS = [0, 2, 1, 3, 0.5, 2.5, 1.5, 3.5].map((k) => (k * Math.PI) / 4)
+const GEAR_RINGS = 4
+/** Struts lean tail-ward only this far: by the time one reaches the next
+ *  disc's fin band it is already past the fins' outer ends (at 20° the
+ *  barrels ran through the neighbouring flange and its fins). */
+const STRUT_SWEEP = Math.PI / 18
+const STUD_SCALE = 0.45
 
-interface Assembly {
+interface Disc {
   center: THREE.Vector3
   axis: THREE.Vector3
-  /** Outward pair direction, perpendicular to the shaft. */
+  /** Outward carrier direction, perpendicular to the shaft. */
   out: THREE.Vector3
   radius: number
   t: number
   gear: boolean
+  index: number
   link: number
   moves: ((p: Placement) => Placement)[]
 }
@@ -593,7 +621,9 @@ export function generateSpine(config: MachineConfig): MachinePart {
   const rng = g.rng
   const links = 3 + Math.round(config.complexity * 2)
   const raw = Array.from({ length: links }, () => range(rng, 0.7, 1.3))
-  const total = range(rng, 4.4, 5.6)
+  // Longer columns for more links: every knuckle costs clearance on both
+  // sides, and at a fixed length five links left most shafts bare.
+  const total = range(rng, 4.6, 5.6) + 0.5 * (links - 4)
   const sum = raw.reduce((a, b) => a + b, 0)
   const lens = raw.map((l) => (l / sum) * total)
 
@@ -602,6 +632,7 @@ export function generateSpine(config: MachineConfig): MachinePart {
   const pts: THREE.Vector3[] = [new THREE.Vector3()]
   const dirs: THREE.Vector3[] = []
   const hinges: THREE.Vector3[] = []
+  const bends: number[] = []
   let dir = Y.clone()
   for (let i = 0; i < links; i++) {
     if (i > 0) {
@@ -610,6 +641,7 @@ export function generateSpine(config: MachineConfig): MachinePart {
       const steps = (1 + Math.floor(rng() * 2)) * (rng() < 0.5 ? -1 : 1)
       dir = dir.clone().applyAxisAngle(hinge, steps * KNUCKLE_STEP).normalize()
       hinges.push(hinge)
+      bends.push(Math.abs(steps) * KNUCKLE_STEP)
     }
     dirs.push(dir)
     pts.push(pts[i].clone().add(dir.clone().multiplyScalar(lens[i])))
@@ -647,89 +679,156 @@ export function generateSpine(config: MachineConfig): MachinePart {
       anchored: true,
     })
   }
+  if (g.full()) return g.root
 
-  const discCount = Math.max(1, Math.min(28, Math.round(g.remaining() * 0.3)))
+  // Room on each shaft. Toward a knuckle a disc keeps clear of the block and,
+  // on the inside of the bend, of the disc across the knuckle; a free end
+  // only has to keep the disc on its shaft.
+  const radiusAt = (t: number) => 0.8 - 0.4 * t
+  const starts = lens.map((_, i) => lens.slice(0, i).reduce((a, b) => a + b, 0))
+  const clearance = (knuckle: number, reach: number) => {
+    const bend = reach + radiusAt(starts[knuckle] / total) * Math.tan(bends[knuckle - 1] / 2)
+    return Math.max(KNUCKLE_REACH + reach, bend) + 0.02
+  }
+  const room = lens.map((len, i) => {
+    const lo = i === 0 ? DISC_AFT + 0.03 : clearance(i, DISC_AFT)
+    const hi = i === links - 1 ? DISC_FORE + 0.03 : clearance(i + 1, DISC_FORE)
+    const span = len - lo - hi
+    return { lo, span, cap: span >= 2 * SLIDE_MIN ? Math.floor((span - 2 * SLIDE_MIN) / DISC_PITCH) + 1 : 0 }
+  })
+  const capacity = room.reduce((a, r) => a + r.cap, 0)
+  const discCount = Math.min(capacity, Math.max(1, Math.round(g.remaining() * 0.3)))
+  // Spread the discs over the column, then lay each carriage out on its shaft.
+  const perLink = room.map(() => 0)
+  for (let k = 0; k < discCount; k++) {
+    let slot = Math.floor(((k + 0.5) * capacity) / discCount)
+    for (let i = 0; i < links; i++) {
+      if (slot < room[i].cap) { perLink[i]++; break }
+      slot -= room[i].cap
+    }
+  }
   const gearEvery = pick(rng, [2, 3, 4])
-  const assemblies: Assembly[] = []
-  for (let i = 0; i < discCount && !g.full(); i++) {
-    const t = (i + 0.5) / discCount
-    const { link, local } = at(t * total)
-    // Keep every stop of the slide on the shaft, clear of the knuckles.
-    const margin = Math.min(0.12, lens[link] * 0.2)
-    const stop = Math.max(0, Math.min(lens[link] * 0.22, (lens[link] - 2 * margin) / 2))
-    const along = Math.min(lens[link] - margin - stop, Math.max(margin + stop, local))
-    const axis = dirs[link]
-    const center = pts[link].clone().add(axis.clone().multiplyScalar(along))
-    const lateral = link > 0 ? hinges[link - 1] : new THREE.Vector3(1, 0, 0).sub(axis.clone().multiplyScalar(axis.x)).normalize()
-    const out = lateral.clone().applyAxisAngle(axis, i % 2 === 0 ? 0 : Math.PI / 2)
-    const radius = (0.8 - 0.4 * t) * (1 - config.scaleSpread * 0.3 * rng())
-    const quarter = new THREE.Quaternion().setFromAxisAngle(axis, Math.PI / 2)
+  const discs: Disc[] = []
+  for (let i = 0; i < links; i++) {
+    const n = perLink[i]
+    if (n === 0) continue
+    const { lo, span } = room[i]
+    const stop = Math.min(SLIDE_MAX, (span - (n - 1) * DISC_PITCH) / 2)
+    const step = n > 1 ? (span - 2 * stop) / (n - 1) : 0
+    const axis = dirs[i]
+    const lateral = i > 0 ? hinges[i - 1] : new THREE.Vector3(1, 0, 0).sub(axis.clone().multiplyScalar(axis.x)).normalize()
     const slide = (k: number) => (p: Placement): Placement => ({
       position: p.position.clone().add(axis.clone().multiplyScalar(stop * k)),
       quaternion: p.quaternion.clone(),
     })
-    const index = (p: Placement): Placement => ({
-      position: p.position.clone().sub(center).applyQuaternion(quarter).add(center),
-      quaternion: quarter.clone().multiply(p.quaternion),
-    })
-    const assembly: Assembly = { center, axis, out, radius, t, gear: i % gearEvery === 0, link, moves: [slide(1), slide(-1), index] }
-    assemblies.push(assembly)
-    const spinPhase = new THREE.Quaternion().setFromAxisAngle(Y, rng() * Math.PI * 2)
-    addToAssembly(g, assemblies.length - 1, assembly, assembly.gear ? 'gear' : 'flange', {
-      position: center.clone(),
-      quaternion: aimY(axis).multiply(spinPhase),
-      scale: assembly.gear ? [radius * 2, 1.6, radius * 2] : [radius * 2, 1.3, radius * 2],
-    })
-  }
-
-  // Pairs on each disc: struts swept tail-ward on gears, radial fins on
-  // flanges. A second ring of pairs (90° on) once every disc has one.
-  for (let j = 0; !g.full() && assemblies.length > 0 && j < assemblies.length * 4; j++) {
-    const index = Math.floor(j / 2) % assemblies.length
-    const a = assemblies[index]
-    const sign = j % 2 === 0 ? 1 : -1
-    const ring = Math.floor(j / (2 * assemblies.length))
-    const out = a.out.clone().applyAxisAngle(a.axis, ring * (Math.PI / 2)).multiplyScalar(sign)
-    if (a.gear) {
-      const len = (1.25 - 0.75 * a.t) * range(rng, 0.85, 1.1)
-      const dirOut = out.clone().multiplyScalar(Math.cos(Math.PI / 6)).sub(a.axis.clone().multiplyScalar(Math.sin(Math.PI / 6))).normalize()
-      addToAssembly(g, index, a, 'piston', {
-        position: a.center.clone().add(dirOut.clone().multiplyScalar(a.radius * 0.45 + len / 2)),
-        quaternion: aimY(dirOut),
-        scale: [0.14, len, 0.14],
+    for (let m = 0; m < n; m++) {
+      const along = lo + stop + (n > 1 ? m * step : (span - 2 * stop) / 2)
+      const index = discs.length
+      const t = (starts[i] + along) / total
+      const center = pts[i].clone().add(axis.clone().multiplyScalar(along))
+      const gear = index % gearEvery === 0
+      // Gears and flanges index against each other, like meshing stages.
+      const turn = new THREE.Quaternion().setFromAxisAngle(axis, gear ? INDEX_TURN : -INDEX_TURN)
+      const indexed = (p: Placement): Placement => ({
+        position: p.position.clone().sub(center).applyQuaternion(turn).add(center),
+        quaternion: turn.clone().multiply(p.quaternion),
       })
-    } else {
-      const fin = (0.9 - 0.5 * a.t) * range(rng, 0.85, 1.1)
-      addToAssembly(g, index, a, 'fin', {
-        position: a.center.clone().add(out.clone().multiplyScalar(a.radius * 0.5 + fin / 2)),
-        quaternion: basis(out, a.axis),
-        scale: [fin, a.radius * 0.9, 1],
+      discs.push({
+        center, axis, t, gear, index, link: i,
+        out: lateral.clone().applyAxisAngle(axis, index % 2 === 0 ? 0 : Math.PI / 2),
+        radius: radiusAt(t) * (1 - config.scaleSpread * 0.3 * rng()),
+        moves: [slide(1), slide(-1), indexed],
       })
     }
   }
-  // Studs on the disc faces fill any remaining budget.
-  while (!g.full()) {
-    const index = Math.floor(rng() * assemblies.length)
-    const a = assemblies[index]
-    const angle = (Math.floor(rng() * 8) * Math.PI) / 4
-    const radial = a.out.clone().applyAxisAngle(a.axis, angle)
-    addToAssembly(g, index, a, 'bolt', {
-      position: a.center.clone().add(radial.multiplyScalar(a.radius * 0.7)).add(a.axis.clone().multiplyScalar(0.12)),
+
+  for (const d of discs) {
+    if (g.full()) break
+    const spinPhase = new THREE.Quaternion().setFromAxisAngle(Y, rng() * Math.PI * 2)
+    addToDisc(g, d, d.gear ? 'gear' : 'flange', {
+      position: d.center.clone(),
+      quaternion: aimY(d.axis).multiply(spinPhase),
+      scale: d.gear ? [d.radius * 2, 1.6, d.radius * 2] : [d.radius * 2, 1.3, d.radius * 2],
+    })
+  }
+  // Spacer sleeves between neighbours on a carriage, face to face.
+  for (let k = 1; k < discs.length && !g.full(); k++) {
+    const [a, b] = [discs[k - 1], discs[k]]
+    if (a.link !== b.link) continue
+    const from = a.gear ? 0.096 : 0.169
+    const to = b.center.distanceTo(a.center) - (b.gear ? 0.096 : 0.078)
+    addToDisc(g, a, 'piston', {
+      position: a.center.clone().add(a.axis.clone().multiplyScalar((from + to) / 2)),
       quaternion: aimY(a.axis),
-      scale: [1.3, 1.3, 1.3],
+      scale: [0.3, to - from, 0.3],
+    })
+  }
+
+  // Carriers ring by ring over every disc, so any budget spreads evenly:
+  // strut pairs on gears (barrel and rod), fin pairs on flanges.
+  for (let ring = 0; ring < CARRIER_RINGS.length && !g.full(); ring++) {
+    for (const d of discs) {
+      if (d.gear && ring >= GEAR_RINGS) continue
+      for (const sign of [1, -1]) {
+        if (g.full()) break
+        const out = d.out.clone().applyAxisAngle(d.axis, CARRIER_RINGS[ring]).multiplyScalar(sign)
+        if (d.gear) {
+          const len = (1.1 - 0.5 * d.t) * range(rng, 0.85, 1.1)
+          const sweep = out.clone().multiplyScalar(Math.cos(STRUT_SWEEP)).add(d.axis.clone().multiplyScalar(Math.sin(STRUT_SWEEP)))
+          const base = d.center.clone().add(out.clone().multiplyScalar(d.radius * 0.55))
+          addToDisc(g, d, 'piston', {
+            position: base.clone().add(sweep.clone().multiplyScalar(len * 0.3)),
+            quaternion: aimY(sweep),
+            scale: [0.14, len * 0.6, 0.14],
+          })
+          if (g.full()) break
+          addToDisc(g, d, 'rod', {
+            position: base.clone().add(sweep.clone().multiplyScalar(len * 0.775)),
+            quaternion: aimY(sweep),
+            scale: [0.056, len * 0.45, 0.056],
+          })
+        } else {
+          const fin = (0.55 - 0.2 * d.t) * range(rng, 0.85, 1.1)
+          addToDisc(g, d, 'fin', {
+            position: d.center.clone().add(out.clone().multiplyScalar(d.radius * 0.5 + fin / 2)),
+            quaternion: basis(out, d.axis),
+            // Fin box is 0.6 tall: 0.2 along the shaft stays inside DISC_AFT.
+            scale: [fin, 0.2 / 0.6, 1],
+          })
+        }
+      }
+    }
+  }
+  // Bolt circles on the gear faces take whatever is left, each circle a step
+  // further in and turned, so every stud gets its own spot. In the UI range
+  // (≤ 120 parts) the carriers above usually absorb the whole budget.
+  const gears = discs.filter((d) => d.gear)
+  for (let n = 0; !g.full(); n++) {
+    const d = gears[n % gears.length]
+    const circle = Math.floor(n / (8 * gears.length))
+    const spot = Math.floor(n / gears.length) % 8
+    const radial = d.out.clone().applyAxisAngle(d.axis, ((spot + 0.5 + (circle % 7) / 7) * Math.PI) / 4)
+    addToDisc(g, d, 'bolt', {
+      position: d.center.clone()
+        .add(radial.multiplyScalar(d.radius * (0.66 - 0.16 * (Math.floor(circle / 7) % 3))))
+        .add(d.axis.clone().multiplyScalar(0.096)),
+      quaternion: aimY(d.axis),
+      scale: [STUD_SCALE, STUD_SCALE, STUD_SCALE],
     })
   }
   return g.root
 }
 
-function addToAssembly(g: Grammar, index: number, a: Assembly, type: PartType, place: Placement & { scale: Vec3 }): void {
+/** A part riding disc `d`: it moves with the disc's carriage and scatters
+ *  with the disc. */
+function addToDisc(g: Grammar, d: Disc, type: PartType, place: Placement & { scale: Vec3 }): void {
   g.add(type, {
     ...place,
-    band: a.t * BAND_COUNT,
-    alternates: a.moves.map((move) => move(place)),
-    escape: a.out.clone(),
-    cohort: index,
-    poseLink: index,
+    band: d.t * BAND_COUNT,
+    alternates: d.moves.map((move) => move(place)),
+    escape: d.out.clone(),
+    cohort: d.index,
+    poseLink: d.link,
   })
 }
 
@@ -746,10 +845,15 @@ function basis(x: THREE.Vector3, y: THREE.Vector3): THREE.Quaternion {
 // on a turning bolted ring, with arms of barrel / rod / knuckle segments that
 // end in a gripper or a spike. Each arm bends in one plane by whole 22.5°
 // steps; every alternate is a complete arm configuration (reaching, folded,
-// countered), and the arm's parts share a poseLink, so a convulsion snaps the
+// countered) with its own shoulder angle, so the whole arm moves on every
+// switch, and the arm's parts share a poseLink, so a convulsion snaps the
 // whole arm into a new configuration with every joint still attached.
 
 const JOINT_STEP = Math.PI / 8
+/** Turning ring under the housing: profile y -0.06..0.13 at unit scale. */
+const RING_THICKNESS = 1.1
+const RING_LO = -0.06 * RING_THICKNESS
+const RING_HI = 0.13 * RING_THICKNESS
 
 interface ArmFrame {
   start: THREE.Vector3
@@ -774,12 +878,39 @@ export function generateActuator(config: MachineConfig): MachinePart {
   const origin = new THREE.Vector3()
   const still = new THREE.Quaternion()
   g.add('housing', { position: origin, quaternion: still, scale: [hub * 2, hub * 1.8, hub * 2], band: 0, anchored: true })
+  const ringReach = hub * 1.4
   if (!g.full()) {
     g.add('flange', {
-      position: origin, quaternion: still, scale: [hub * 2.8, 1.4, hub * 2.8], band: 1, anchored: true,
+      position: origin, quaternion: still, scale: [ringReach * 2, RING_THICKNESS, ringReach * 2], band: 1, anchored: true,
       spin: { axis: Y, rate: 0.35, group: 0 },
     })
   }
+  /** Does any segment, in any configuration, pass through the turning ring
+   *  where it shows outside the housing shell? */
+  const crossesRing = (configs: ArmFrame[][], lens: number[], widths: number[]) =>
+    configs.some((frames) => frames.some((f, j) => {
+      const r = widths[j] / 2
+      const a = f.start
+      const d = f.dir.clone().multiplyScalar(lens[j])
+      // Stretch of the segment (s in 0..1) within the ring's padded height.
+      let s0 = 0
+      let s1 = 1
+      if (Math.abs(d.y) < 1e-9) {
+        if (a.y <= RING_LO - r || a.y >= RING_HI + r) return false
+      } else {
+        const t0 = (RING_LO - r - a.y) / d.y
+        const t1 = (RING_HI + r - a.y) / d.y
+        s0 = Math.max(0, Math.min(t0, t1))
+        s1 = Math.min(1, Math.max(t0, t1))
+        if (s0 >= s1) return false
+      }
+      // Horizontal distance from the axis is convex along the segment: its
+      // range there runs from the closest point to the farther end.
+      const radial = (s: number) => Math.hypot(a.x + d.x * s, a.z + d.z * s)
+      const flat = d.x * d.x + d.z * d.z
+      const closest = flat > 1e-12 ? Math.min(s1, Math.max(s0, -(a.x * d.x + a.z * d.z) / flat)) : s0
+      return Math.max(radial(s0), radial(s1)) > hub && radial(closest) < ringReach + r
+    }))
 
   let segs = 2 + Math.round(config.complexity * 2)
   const avail = g.remaining()
@@ -801,10 +932,8 @@ export function generateActuator(config: MachineConfig): MachinePart {
     const z = 1 - (2 * (i + 0.5)) / armCount
     const r = Math.sqrt(Math.max(0, 1 - z * z))
     const a = i * 2.39996 + phase
-    const d = new THREE.Vector3(r * Math.cos(a), z, r * Math.sin(a)).add(randomUnit(rng).multiplyScalar(0.25)).normalize()
-    let hinge = new THREE.Vector3().crossVectors(d, randomUnit(rng))
-    if (hinge.lengthSq() < 1e-4) hinge = new THREE.Vector3().crossVectors(d, Math.abs(d.y) < 0.9 ? Y : AXES[0])
-    hinge.normalize()
+    const fib = new THREE.Vector3(r * Math.cos(a), z, r * Math.sin(a))
+    const away = z > 0 || (z === 0 && i % 2 === 0) ? 1 : -1
     const size = 1 - config.scaleSpread * 0.3 * rng()
     const lens: number[] = []
     const widths: number[] = []
@@ -812,29 +941,43 @@ export function generateActuator(config: MachineConfig): MachinePart {
       lens.push((j === 0 ? range(rng, 0.85, 1.1) : lens[j - 1] * range(rng, 0.74, 0.86)) * (j === 0 ? size : 1))
       widths.push(j === 0 ? range(rng, 0.26, 0.32) * size : widths[j - 1] * 0.82)
     }
-    const curl = rng() < 0.5 ? -1 : 1
-    const shoulder = (Math.floor(rng() * 3) - 1) * JOINT_STEP
-    const primary = lens.map((_, j) => (j === 0 ? shoulder : curl * (1 + Math.floor(rng() * 2)) * JOINT_STEP))
-    const reach = lens.map((_, j) => (j === 0 ? shoulder : 0))
-    const folded = lens.map((_, j) => (j === 0 ? shoulder : (j % 2 === 1 ? curl : -curl) * 3 * JOINT_STEP))
-    const counter = lens.map((_, j) => (j === 0 ? -shoulder - curl * 2 * JOINT_STEP : -curl * (1 + Math.floor(rng() * 2)) * JOINT_STEP))
-    const root = d.clone().multiplyScalar(hub * 0.9)
-    const chain = (angles: number[]): ArmFrame[] => {
-      const frames: ArmFrame[] = []
-      let pos = root.clone()
-      let dir = d.clone()
-      for (let j = 0; j < segs; j++) {
-        dir = dir.clone().applyAxisAngle(hinge, angles[j]).normalize()
-        frames.push({ start: pos.clone(), dir: dir.clone(), q: basis(hinge, dir) })
-        pos = pos.clone().add(dir.clone().multiplyScalar(lens[j]))
+    // An arm that would pass through the turning ring is re-drawn, each try
+    // tipped further from the ring plane: a stationary barrel with bolt heads
+    // sweeping through it reads as a rendering fault, not a mechanism. Near
+    // the poles no configuration reaches the ring, so it settles within a few
+    // tries; the cap only keeps a pathological draw from hanging generation.
+    let root = new THREE.Vector3()
+    let configs: ArmFrame[][] = []
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const d = fib.clone().add(randomUnit(rng).multiplyScalar(0.25)).normalize()
+      if (attempt > 0) d.y = away * Math.min(0.97, Math.max(Math.abs(d.y), 0.2 + attempt * 0.12))
+      d.normalize()
+      let hinge = new THREE.Vector3().crossVectors(d, randomUnit(rng))
+      if (hinge.lengthSq() < 1e-4) hinge = new THREE.Vector3().crossVectors(d, Math.abs(d.y) < 0.9 ? Y : AXES[0])
+      hinge.normalize()
+      const curl = rng() < 0.5 ? -1 : 1
+      const shoulder = Math.floor(rng() * 3) - 1
+      // Four distinct shoulder angles, whatever the curl.
+      const primary = lens.map((_, j) => (j === 0 ? shoulder : curl * (1 + Math.floor(rng() * 2))) * JOINT_STEP)
+      const reach = lens.map((_, j) => (j === 0 ? shoulder - curl : 0) * JOINT_STEP)
+      const folded = lens.map((_, j) => (j === 0 ? shoulder + curl : (j % 2 === 1 ? curl : -curl) * 3) * JOINT_STEP)
+      const counter = lens.map((_, j) => (j === 0 ? shoulder - 2 * curl : -curl * (1 + Math.floor(rng() * 2))) * JOINT_STEP)
+      root = d.clone().multiplyScalar(hub * 0.9)
+      const chain = (angles: number[]): ArmFrame[] => {
+        const frames: ArmFrame[] = []
+        let pos = root.clone()
+        let dir = d.clone()
+        for (let j = 0; j < segs; j++) {
+          dir = dir.clone().applyAxisAngle(hinge, angles[j]).normalize()
+          frames.push({ start: pos.clone(), dir: dir.clone(), q: basis(hinge, dir) })
+          pos = pos.clone().add(dir.clone().multiplyScalar(lens[j]))
+        }
+        return frames
       }
-      return frames
+      configs = [primary, reach, folded, counter].map(chain)
+      if (!crossesRing(configs, lens, widths)) break
     }
-    arms.push({
-      index: i, root, lens, widths,
-      configs: [primary, reach, folded, counter].map(chain),
-      band: (i / Math.max(1, armCount)) * BAND_COUNT,
-    })
+    arms.push({ index: i, root, lens, widths, configs, band: (i / Math.max(1, armCount)) * BAND_COUNT })
   }
 
   const tools: PartType[] = ['claw', 'claw', 'spike', 'antenna']
@@ -855,16 +998,21 @@ export function generateActuator(config: MachineConfig): MachinePart {
   }
 
   // Remaining budget: valve blocks riding the barrels, bolts on the housing.
+  // Stud spots are dealt from a shuffled deck so no two bolts share one; arms
+  // exist whenever more than two parts remain, so the deck never runs dry
+  // without valve blocks to take over.
+  const studs = pickDistinct(rng, Array.from({ length: 48 }, (_, n) => n), 48)
   for (let k = 0; !g.full(); k++) {
-    if (arms.length > 0 && k % 3 !== 2) {
+    if (arms.length > 0 && (k % 3 !== 2 || studs.length === 0)) {
       const arm = arms[Math.floor(rng() * arms.length)]
       const j = Math.floor(rng() * segs)
       const w = arm.widths[j]
       const side = (rng() < 0.5 ? -1 : 1) * (w * 0.5 + w * 0.3)
       addArmPart(g, arm, j, 'greeble', arm.lens[j] * range(rng, 0.15, 0.45), [w * 2, w * 2, w * 2], side)
     } else {
-      const lat = (Math.floor(rng() * 4) - 1.5) * 0.45
-      const lon = (Math.floor(rng() * 12) * Math.PI) / 6
+      const spot = studs.pop()!
+      const lat = ((spot % 4) - 1.5) * 0.45
+      const lon = (Math.floor(spot / 4) * Math.PI) / 6
       const normal = new THREE.Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon))
       g.add('bolt', {
         position: new THREE.Vector3(normal.x * hub * 0.98, normal.y * hub * 0.88, normal.z * hub * 0.98),
