@@ -316,7 +316,8 @@ export function generateSatellite(config: MachineConfig): MachinePart {
     put('satMast', along((e) => 1.7 * magL * e + magL + 0.05), [0.12, 0.1, 0.12], 6, { ...block, poseLink: MAG_LINK })
   }
 
-  // Louvred vents low on the free faces, under the radiator's swing.
+  // Louvred vents low on the free faces, under the radiator's swing — except
+  // on the dish face, where the boom's foot takes the low spot.
   const addVents = (face: Face) => {
     const f = NORMAL[face]
     const t = new THREE.Vector3().crossVectors(Y, f)

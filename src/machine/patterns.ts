@@ -16,7 +16,10 @@ export type PatternId =
   | 'voxel'
   | 'accelerator'
 
-/** Index order is persisted in scenes (machine.pattern) — append only. */
+/** Index order is persisted in scenes (machine.pattern): new patterns are
+ *  appended. A slot may be redesigned in place (1 actuator → satellite,
+ *  6 spine → station); saved scenes then open on the redesign, by intent —
+ *  the old objects were replaced, not kept as alternatives. */
 export const PATTERNS: readonly PatternId[] = [
   'machine', 'satellite', 'lattice', 'shard', 'gyro', 'stack', 'station', 'voxel', 'accelerator',
 ]
