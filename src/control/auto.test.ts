@@ -9,6 +9,7 @@ import { usePerformanceStore } from '../performance/store'
 import { createSceneStore, useSceneStore, currentProject } from '../scenes/store'
 import { useDirectorStore } from '../performance/director'
 import { dispatch } from '../control/commands'
+import { tryVariation } from './auto'
 import { createManualClock, createTransport, transport } from '../control/transport'
 
 beforeEach(() => {
@@ -35,6 +36,31 @@ describe('variation assist generation', () => {
     const scene = createScene('Locked')
     scene.randomization = { lockedDomains: ['object', 'motion', 'palette', 'background', 'lighting', 'fx', 'layers'], intensity: 0.8 }
     expect(() => randomizeScene({ scene, mode: 'variation', seed: 1 })).toThrow()
+  })
+})
+
+describe('variation assist base', () => {
+  it('varies the picture on air, so a previewed look carries into the variation', async () => {
+    const memory = { async load() { return null }, async save() {} }
+    const store = createSceneStore(memory as never)
+    await store.getState().initialize()
+    const original = useSceneStore.getState()
+    const originalTake = usePerformanceStore.getState().take
+    useSceneStore.setState(store.getState(), true)
+    const unsubscribe = store.subscribe((state) => useSceneStore.setState(state, true))
+    const take = vi.fn()
+    usePerformanceStore.setState({ take: take as never })
+    try {
+      store.getState().setDraftLook({ palette: { main: '#123456', accent: '#010203', emission: '#abcdef' } })
+      store.getState().previewDraft()
+      tryVariation(0)
+      expect(take).toHaveBeenCalledTimes(1)
+      expect(take.mock.calls[0][0].palette.main).toBe('#123456')
+    } finally {
+      unsubscribe()
+      useSceneStore.setState(original, true)
+      usePerformanceStore.setState({ take: originalTake })
+    }
   })
 })
 

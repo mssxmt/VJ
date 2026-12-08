@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getAssetBlob, importAsset, listAssets, deleteAsset, assertQuota } from '../assets/repository'
 import { useSceneStore } from '../scenes/store'
+import { memoryUsesAsset } from '../scenes/memory'
 import type { AssetMetadata } from '../assets/types'
 
 /** Media library: import user images/videos (decode-verified), preview them,
@@ -65,6 +66,11 @@ export function AssetBrowser() {
         project.scenes.some((scene) => scene.background.assetId === asset.id))
       if (referenced) {
         setError(`"${asset.name}" is used by a scene — clear the background asset first`)
+        return
+      }
+      // A remembered scene would come back with a missing background.
+      if (memoryUsesAsset(state.memory, asset.id)) {
+        setError(`"${asset.name}" is in a scene's live edits — Reset edits on that scene first`)
         return
       }
     }

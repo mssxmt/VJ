@@ -3,6 +3,7 @@ import { useSceneStore, currentProject } from '../scenes/store'
 import { usePerformanceStore } from '../performance/store'
 import { dispatch } from '../control/commands'
 import { formatPattern } from '../hud/format'
+import { memoryKey, recallFrom } from '../scenes/memory'
 import type { ProjectDocument, SceneDocument } from '../scenes/types'
 import { PAD_DRAG_TYPE, SCENE_DRAG_TYPE } from './dragTypes'
 
@@ -138,7 +139,9 @@ export function SceneGrid() {
           const entry = sceneId ? scenesById.get(sceneId) : undefined
           const scene = entry?.scene
           const foreign = entry && entry.project.id !== project.id ? entry.project.name : null
-          const edited = !!scene && Object.hasOwn(memory, scene.id)
+          const edited = !!entry && Object.hasOwn(memory, memoryKey(entry.project.id, entry.scene.id))
+          // What the pad launches: the pattern and colors it shows match it.
+          const shown = entry ? recallFrom(memory, entry.project.id, entry.scene) : undefined
           const where = foreign ? ` (from ${foreign})` : ''
           return (
             <div
@@ -166,27 +169,27 @@ export function SceneGrid() {
                 onKeyDown={(event) => onPadKey(event, slot)}
               >
                 <span className="pad-name">{scene?.name ?? '—'}</span>
-                {scene && (
+                {shown && (
                   <small className="pad-meta">
-                    {formatPattern(scene.values['machine.pattern'] ?? 0)}{foreign && <span title={foreign}> · ext</span>}
+                    {formatPattern(shown.values['machine.pattern'] ?? 0)}{foreign && <span title={foreign}> · ext</span>}
                     {edited && <span className="pad-edited" title="Comes back with its live tweaks — ↺ in Assign mode or Reset edits in the library returns it to the saved version"> · MOD</span>}
                   </small>
                 )}
-                {scene && (
+                {shown && (
                   <span
                     className="pad-strip"
                     aria-hidden="true"
-                    style={{ background: `linear-gradient(90deg, ${scene.palette.main} 0 34%, ${scene.palette.accent} 34% 67%, ${scene.palette.emission} 67%)` }}
+                    style={{ background: `linear-gradient(90deg, ${shown.palette.main} 0 34%, ${shown.palette.accent} 34% 67%, ${shown.palette.emission} 67%)` }}
                   />
                 )}
                 {slot < 9 && <small className="pad-key">{slot + 1}</small>}
               </button>
-              {edit && edited && (
+              {edit && edited && entry && (
                 <button
                   className="pad-reset"
-                  aria-label={`Reset live tweaks of pad ${slot + 1} (${scene.name})`}
+                  aria-label={`Reset live tweaks of pad ${slot + 1} (${entry.scene.name})`}
                   title="Forget the live tweaks: back to the saved version"
-                  onClick={() => resetSceneMemory(scene.id)}
+                  onClick={() => resetSceneMemory(entry.project.id, entry.scene.id)}
                 >↺</button>
               )}
               {edit && scene && (

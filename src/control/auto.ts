@@ -79,7 +79,7 @@ export function AutoPilot() {
 }
 
 /** One structural variation of the playing scene, landed as a crossfade. */
-function tryVariation(t: number): void {
+export function tryVariation(t: number): void {
   void t
   const perf = usePerformanceStore.getState()
   if (perf.pending || perf.transition || perf.mix > 0.001) return // both decks hot
@@ -89,7 +89,11 @@ function tryVariation(t: number): void {
   const playing = project.scenes.find((s) => s.id === project.activeSceneId)
   if (!playing) return
   try {
-    const varied = randomizeScene({ scene: sceneState.recallScene(playing), mode: 'variation', seed: Math.floor(Math.random() * 0xffffffff) })
+    // From the picture on air, live tweaks included; once a variation itself
+    // plays, from the scene as it left. The saved version alone would snap a
+    // previewed look back for one bar.
+    const base = sceneState.onAirScene(project.id, playing.id) ?? sceneState.resolveTake(playing)
+    const varied = randomizeScene({ scene: base, mode: 'variation', seed: Math.floor(Math.random() * 0xffffffff) })
     // Transient document (not saved); the take lands it on the live surface.
     perf.take({ ...varied, id: crypto.randomUUID() }, 'crossfade', 'off', 4)
   } catch {
@@ -108,7 +112,7 @@ function directAdvance(): void {
   const index = project.scenes.findIndex((s) => s.id === project.activeSceneId)
   const next = (index + 1) % project.scenes.length
   useDirectorStore.setState({ lastLaunched: project.scenes[next].id })
-  perf.take(sceneState.recallScene(project.scenes[next]), 'crossfade', 'bar', 4)
+  perf.take(sceneState.resolveTake(project.scenes[next]), 'crossfade', 'bar', 4)
 }
 
 void useParamStore

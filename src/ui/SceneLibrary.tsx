@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { useSceneStore } from '../scenes/store'
+import { memoryKey } from '../scenes/memory'
 import { dispatch } from '../control/commands'
 import { MAX_IMPORT_BYTES } from '../scenes/schema'
 import { SCENE_DRAG_TYPE } from './dragTypes'
@@ -171,9 +172,9 @@ export function SceneLibrary() {
                   }}
                 >
                   <span className="scene-name">{scene.name}</span>
-                  <small>{scene.favorite && 'Favorite · '}{!state.previewing && project.activeSceneId === scene.id ? 'Playing' : 'Saved'}{Object.hasOwn(state.memory, scene.id) ? ' · Edited live' : ''}{selected?.id === scene.id && state.dirty ? ' · Draft*' : ''}</small>
+                  <small>{scene.favorite && 'Favorite · '}{!state.previewing && project.activeSceneId === scene.id ? 'Playing' : 'Saved'}{Object.hasOwn(state.memory, memoryKey(project.id, scene.id)) ? ' · Edited live' : ''}{selected?.id === scene.id && state.dirty ? ' · Draft*' : ''}</small>
                 </button>
-                <button disabled={unavailable} aria-label={`Play / Cut saved ${scene.name}`} title="Apply saved scene to Live; keep Draft edits" onClick={() => dispatch({ type: 'scene.launch', sceneId: scene.id }, 'ui')}>Cut</button>
+                <button disabled={unavailable} aria-label={`Play / Cut ${scene.name}`} title="Apply scene to Live (with its live tweaks, if it left the program edited); keep Draft edits" onClick={() => dispatch({ type: 'scene.launch', sceneId: scene.id }, 'ui')}>Cut</button>
               </li>
             ))}
             {allMatches.length > RENDER_CAP && <li className="scene-empty">…showing {RENDER_CAP} of {allMatches.length} — refine the search</li>}
@@ -184,9 +185,9 @@ export function SceneLibrary() {
             <button disabled={unavailable || !selected} onClick={() => { if (selected && confirmDiscard()) void state.duplicateScene(selected.id, true) }}>Duplicate saved</button>
             <button disabled={unavailable || !state.deletedScene} onClick={() => void state.restoreDeleted()}>Undo delete</button>
             <button
-              disabled={!selected || !Object.hasOwn(state.memory, selected.id)}
+              disabled={!selected || !Object.hasOwn(state.memory, memoryKey(project.id, selected.id))}
               title="The selected scene comes back with the tweaks it had when it left the program. Reset returns it to the saved version."
-              onClick={() => { if (selected) state.resetSceneMemory(selected.id) }}
+              onClick={() => { if (selected) state.resetSceneMemory(project.id, selected.id) }}
             >Reset edits</button>
           </div>
           {draft && (

@@ -20,7 +20,10 @@ export type DeckId = 'A' | 'B'
 export interface PendingTake {
   /** Monotonic token; stale completions are ignored. */
   token: number
-  /** Snapshot resolved at take time — later library edits never leak in. */
+  /** Snapshot resolved at take time — later library edits never leak in.
+   *  A take parked behind a transition or the fader is resolved again when
+   *  it loads onto deck B: the commit ahead of it can change (or a Reset
+   *  clear) the memory it should play. */
   scene: SceneDocument
   kind: TransitionKind
   quantize: Quantize
@@ -101,7 +104,8 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
     // Through the scene store, so the outgoing scene is remembered first.
     sceneState.commitProgram(scene)
     // A NEWER pending that arrived mid-transition starts loading now.
-    const newer = pending && pending.token !== token ? pending : state.pending && state.pending.token !== token ? state.pending : null
+    const parked = pending && pending.token !== token ? pending : state.pending && state.pending.token !== token ? state.pending : null
+    const newer = parked ? { ...parked, scene: sceneState.resolveTake(parked.scene) } : null
     set({
       mix: 0, manual: false, transition: null,
       pending: newer,
@@ -194,7 +198,8 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
         } else {
           // Parked take reaching the B end by hand: begin loading it now;
           // pump commits it as a hard cut once the deck is warm.
-          set({ loading: true, ready: false, loadedScene: state.pending.scene, loadVersion: get().loadVersion + 1 })
+          const scene = useSceneStore.getState().resolveTake(state.pending.scene)
+          set({ pending: { ...state.pending, scene }, loading: true, ready: false, loadedScene: scene, loadVersion: get().loadVersion + 1 })
         }
       } else if (v <= 0.001) {
         // Dragged back: cancel the pending take; deck B stays loaded, hidden.

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applySceneValues, captureSceneValues, resetParams, useParamStore } from '../control/store'
 import { useHoldStore } from '../control/holds'
 import { useLookStore } from './look'
+import { memoryKey, memoryUsesAsset } from './memory'
 import { usePerformanceStore } from '../performance/store'
 import { dispatch } from '../control/commands'
 import { createSceneStore, currentProject, useSceneStore } from './store'
@@ -49,7 +50,7 @@ function mirrorToSingleton(store: ReturnType<typeof createSceneStore>): void {
     status: s.status, workspace: s.workspace, draft: s.draft, dirty: s.dirty,
     busy: s.busy, error: s.error, controlMode: s.controlMode, previewing: s.previewing,
     past: s.past, future: s.future, deletedScene: s.deletedScene, pendingRecovery: s.pendingRecovery,
-    candidates: s.candidates, previewingCandidate: s.previewingCandidate,
+    candidates: s.candidates, previewingCandidate: s.previewingCandidate, memory: s.memory,
   })
 }
 
@@ -399,7 +400,14 @@ describe('variation workflow', () => {
 })
 
 describe('scene memory: a scene comes back the way it left the program', () => {
-  beforeEach(() => useHoldStore.getState().clear())
+  beforeEach(() => {
+    useHoldStore.getState().clear()
+    usePerformanceStore.setState({
+      mix: 0, manual: false, blackout: false, transition: null, pending: null,
+      loadedScene: null, programSceneId: null, loadVersion: 0, ready: false, loading: false,
+      lastError: null, output: { mix: 0, dip: 0, blackout: false },
+    })
+  })
 
   /** A (on air after boot) and its duplicate B, both saved. */
   async function twoScenes() {
@@ -407,23 +415,28 @@ describe('scene memory: a scene comes back the way it left the program', () => {
     const a = store.getState().draft!
     await store.getState().duplicateScene(a.id)
     const b = store.getState().draft!
-    return { repository, store, a, b }
+    const projectId = store.getState().workspace!.activeProjectId
+    return { repository, store, a, b, projectId }
+  }
+
+  function remembered(store: ReturnType<typeof createSceneStore>, projectId: string, id: string) {
+    return store.getState().memory[memoryKey(projectId, id)]?.scene
   }
 
   it('recalls the tweaks a scene had when another scene replaced it', async () => {
-    const { store, a, b } = await twoScenes()
+    const { store, a, b, projectId } = await twoScenes()
     useParamStore.getState().setParam('machine.seed', 4321)
-    store.getState().commitProgram(store.getState().recallScene(b))
+    store.getState().commitProgram(store.getState().resolveTake(b))
     expect(captureSceneValues()['machine.seed']).toBe(b.values['machine.seed'])
 
-    const back = store.getState().recallScene(a)
+    const back = store.getState().resolveTake(a)
     expect(back.values['machine.seed']).toBe(4321)
     expect(back.name).toBe(a.name)
     store.getState().commitProgram(back)
     expect(captureSceneValues()['machine.seed']).toBe(4321)
     // B left untouched: nothing to remember.
-    expect(store.getState().memory[b.id]).toBeUndefined()
-    expect(store.getState().recallScene(b)).toBe(b)
+    expect(remembered(store, projectId, b.id)).toBeUndefined()
+    expect(store.getState().resolveTake(b)).toBe(sceneOf(store, b.id))
   })
 
   it('remembers the look that was on air, not only the numbers', async () => {
@@ -431,91 +444,230 @@ describe('scene memory: a scene comes back the way it left the program', () => {
     store.getState().selectScene(a.id, true)
     store.getState().setDraftLook({ palette: { main: '#123456', accent: '#010203', emission: '#abcdef' } })
     store.getState().previewDraft()
-    store.getState().commitProgram(store.getState().recallScene(b))
-    expect(store.getState().recallScene(a).palette.main).toBe('#123456')
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    expect(store.getState().resolveTake(a).palette.main).toBe('#123456')
   })
 
   it('keeps the memory across a reload and boots the remembered version on air', async () => {
-    const { repository, store, a, b } = await twoScenes()
+    const { repository, store, a, b, projectId } = await twoScenes()
     useParamStore.getState().setParam('machine.seed', 4321)
-    store.getState().commitProgram(store.getState().recallScene(b))
-    store.getState().commitProgram(store.getState().recallScene(a))
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    store.getState().commitProgram(store.getState().resolveTake(a))
     await store.getState().flushMemory()
 
     resetParams()
     const restarted = createSceneStore(repository)
     await restarted.getState().initialize()
-    expect(restarted.getState().memory[a.id]?.values['machine.seed']).toBe(4321)
+    expect(remembered(restarted, projectId, a.id)?.values['machine.seed']).toBe(4321)
     expect(captureSceneValues()['machine.seed']).toBe(4321)
   })
 
   it('Reset forgets the memory and puts the saved version back on air when it is playing', async () => {
-    const { store, a, b } = await twoScenes()
+    const { store, a, b, projectId } = await twoScenes()
     useParamStore.getState().setParam('machine.seed', 4321)
-    store.getState().commitProgram(store.getState().recallScene(b))
-    store.getState().commitProgram(store.getState().recallScene(a))
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    store.getState().commitProgram(store.getState().resolveTake(a))
 
-    store.getState().resetSceneMemory(a.id)
-    expect(store.getState().memory[a.id]).toBeUndefined()
+    store.getState().resetSceneMemory(projectId, a.id)
+    expect(remembered(store, projectId, a.id)).toBeUndefined()
     expect(captureSceneValues()['machine.seed']).toBe(a.values['machine.seed'])
-    store.getState().commitProgram(store.getState().recallScene(b))
-    expect(store.getState().memory[a.id]).toBeUndefined()
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    expect(remembered(store, projectId, a.id)).toBeUndefined()
+  })
+
+  it('Reset of a previewed scene leaves preview mode, since the saved version is what plays', async () => {
+    const { store, a, b, projectId } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    store.getState().selectScene(a.id, true)
+    store.getState().previewDraft()
+    expect(store.getState().previewing).toBe(true)
+
+    store.getState().resetSceneMemory(projectId, a.id)
+    expect(store.getState().previewing).toBe(false)
+    expect(captureSceneValues()['machine.seed']).toBe(a.values['machine.seed'])
   })
 
   it('re-launching the scene on air loads it as stored instead of remembering over it', async () => {
-    const { store, a } = await twoScenes()
+    const { store, a, projectId } = await twoScenes()
     useParamStore.getState().setParam('machine.seed', 4321)
-    store.getState().commitProgram(store.getState().recallScene(a))
+    store.getState().commitProgram(store.getState().resolveTake(a))
     expect(captureSceneValues()['machine.seed']).toBe(a.values['machine.seed'])
-    expect(store.getState().memory[a.id]).toBeUndefined()
+    expect(remembered(store, projectId, a.id)).toBeUndefined()
   })
 
   it('does not remember a variation candidate as the scene it was rolled from', async () => {
-    const { store, a, b } = await twoScenes()
+    const { store, a, b, projectId } = await twoScenes()
     store.getState().selectScene(a.id, true)
     store.getState().rollVariations('remix')
     store.getState().tryCandidate(0)
     store.getState().revertCandidatePreview()
-    expect(store.getState().memory[a.id]).toBeUndefined()
-    store.getState().commitProgram(store.getState().recallScene(b))
-    expect(store.getState().memory[a.id]).toBeUndefined()
+    expect(remembered(store, projectId, a.id)).toBeUndefined()
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    expect(remembered(store, projectId, a.id)).toBeUndefined()
+  })
+
+  it('trying a candidate and reverting brings the playing scene back with its live tweaks', async () => {
+    const { store, a } = await twoScenes()
+    store.getState().selectScene(a.id, true)
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().rollVariations('remix')
+    store.getState().tryCandidate(0)
+    store.getState().revertCandidatePreview()
+    expect(captureSceneValues()['machine.seed']).toBe(4321)
+  })
+
+  it('a kept candidate that is on air is remembered as the new scene when it leaves', async () => {
+    const { store, a, b, projectId } = await twoScenes()
+    store.getState().selectScene(a.id, true)
+    store.getState().rollVariations('remix')
+    store.getState().tryCandidate(2)
+    await store.getState().keepCandidate(2)
+    const kept = store.getState().draft!
+    useParamStore.getState().setParam('machine.seed', 555)
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    expect(remembered(store, projectId, kept.id)?.values['machine.seed']).toBe(555)
   })
 
   it('saving new values for a scene drops its memory', async () => {
-    const { store, a, b } = await twoScenes()
+    const { store, a, b, projectId } = await twoScenes()
     useParamStore.getState().setParam('machine.seed', 4321)
-    store.getState().commitProgram(store.getState().recallScene(b))
+    store.getState().commitProgram(store.getState().resolveTake(b))
     store.getState().selectScene(a.id, true)
     store.getState().setDraftParam('machine.seed', 99)
     await store.getState().save()
-    expect(store.getState().memory[a.id]).toBeUndefined()
-    expect(store.getState().recallScene(sceneOf(store, a.id)).values['machine.seed']).toBe(99)
+    expect(remembered(store, projectId, a.id)).toBeUndefined()
+    expect(store.getState().resolveTake(sceneOf(store, a.id)).values['machine.seed']).toBe(99)
+  })
+
+  it('saving the scene on air without previewing keeps the save when the scene leaves untouched', async () => {
+    const { store, a, b, projectId } = await twoScenes()
+    store.getState().selectScene(a.id, true)
+    store.getState().setDraftParam('machine.seed', 99)
+    await store.getState().save()
+    // Live still shows the pre-save picture; nobody touched it on air.
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    expect(remembered(store, projectId, a.id)).toBeUndefined()
+    expect(store.getState().resolveTake(sceneOf(store, a.id)).values['machine.seed']).toBe(99)
+  })
+
+  it('keeps the memory of a scene apart from its copy with the same id in another project', async () => {
+    const { store, a } = await twoScenes()
+    const first = store.getState().workspace!.activeProjectId
+    await store.getState().importProject(store.getState().exportProject(), true)
+    const second = store.getState().workspace!.activeProjectId
+    expect(second).not.toBe(first)
+    useParamStore.getState().setParam('machine.seed', 4321)
+
+    store.getState().selectProject(first, true)
+    expect(remembered(store, second, a.id)?.values['machine.seed']).toBe(4321)
+    expect(remembered(store, first, a.id)).toBeUndefined()
+    expect(captureSceneValues()['machine.seed']).toBe(a.values['machine.seed'])
+    expect(store.getState().resolveTake(a).values['machine.seed']).toBe(a.values['machine.seed'])
+  })
+
+  it('reports the scene on air with its live tweaks, and nothing for a scene that is not on air', async () => {
+    const { store, a, b, projectId } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    expect(store.getState().onAirScene(projectId, a.id)?.values['machine.seed']).toBe(4321)
+    expect(store.getState().onAirScene(projectId, b.id)).toBeNull()
   })
 
   it('drops stored memory for scenes that no longer exist and malformed entries, without failing the load', async () => {
-    const { repository, store, a, b } = await twoScenes()
+    const { repository, store, a, b, projectId } = await twoScenes()
     useParamStore.getState().setParam('machine.seed', 4321)
-    store.getState().commitProgram(store.getState().recallScene(b))
+    store.getState().commitProgram(store.getState().resolveTake(b))
     await store.getState().flushMemory()
-    const stored = repository.memory as { version: number; scenes: unknown[] }
-    stored.scenes.push({ ...a, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { id: b.id, values: 'broken' })
+    const stored = repository.memory as { version: number; entries: unknown[] }
+    stored.entries.push(
+      { projectId, scene: { ...a, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' } },
+      { projectId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', scene: a },
+      { projectId, scene: { id: b.id, values: 'broken' } },
+    )
     const restarted = createSceneStore(repository)
     await restarted.getState().initialize()
     expect(restarted.getState().status).toBe('ready')
-    expect(Object.keys(restarted.getState().memory)).toEqual([a.id])
+    expect(Object.keys(restarted.getState().memory)).toEqual([memoryKey(projectId, a.id)])
+  })
+
+  it('counts a background asset in a scene memory as in use', async () => {
+    const { store, a, b } = await twoScenes()
+    const assetId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    store.getState().selectScene(a.id, true)
+    store.getState().setDraftLook({ background: { ...a.background, assetId } })
+    store.getState().previewDraft()
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    expect(memoryUsesAsset(store.getState().memory, assetId)).toBe(true)
+    expect(memoryUsesAsset(store.getState().memory, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd')).toBe(false)
   })
 
   it('a pad launch takes the remembered version onto the deck', async () => {
     const { store, a, b } = await twoScenes()
     useParamStore.getState().setParam('machine.seed', 4321)
-    store.getState().commitProgram(store.getState().recallScene(b))
+    store.getState().commitProgram(store.getState().resolveTake(b))
     mirrorToSingleton(store)
-    useSceneStore.setState({ memory: store.getState().memory })
     dispatch({ type: 'scene.launch', sceneId: a.id }, 'ui')
     expect(usePerformanceStore.getState().pending?.scene.values['machine.seed']).toBe(4321)
     usePerformanceStore.getState().cancelPending()
   })
+
+  it('going back to a scene during the fade away from it brings its tweaks back', async () => {
+    const { store, a, b, projectId } = await twoScenes()
+    const restore = routeSingletonTo(store)
+    try {
+      useParamStore.getState().setParam('machine.seed', 4321)
+      const perf = () => usePerformanceStore.getState()
+      perf().take(store.getState().resolveTake(b), 'crossfade', 'off', 4)
+      perf().markReady()
+      perf().pump(1)
+      expect(perf().transition).not.toBeNull()
+      // A is launched while still fading out: its memory does not exist yet.
+      perf().take(store.getState().resolveTake(a), 'crossfade', 'off', 4)
+      perf().pump(1000)
+      expect(perf().loadedScene?.id).toBe(a.id)
+      expect(perf().loadedScene?.values['machine.seed']).toBe(4321)
+      perf().markReady()
+      perf().pump(1001)
+      perf().pump(2000)
+      expect(perf().programSceneId).toBe(a.id)
+      expect(captureSceneValues()['machine.seed']).toBe(4321)
+      expect(remembered(store, projectId, a.id)?.values['machine.seed']).toBe(4321)
+    } finally { restore() }
+  })
+
+  it('a take parked behind the fader loads the scene as it is remembered by then', async () => {
+    const { store, a, b, projectId } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().resolveTake(b))
+    store.getState().commitProgram(store.getState().resolveTake(a))
+    const restore = routeSingletonTo(store)
+    try {
+      const perf = () => usePerformanceStore.getState()
+      perf().take(store.getState().resolveTake(b), 'crossfade', 'off', 4)
+      perf().markReady()
+      perf().setFader(0.5)
+      perf().take(store.getState().resolveTake(a), 'crossfade', 'off', 4)
+      expect(perf().pending?.scene.values['machine.seed']).toBe(4321)
+      // Reset while the take waits: the deck must not load the forgotten tweaks.
+      store.getState().resetSceneMemory(projectId, a.id)
+      perf().setFader(1)
+      expect(perf().loadedScene?.id).toBe(a.id)
+      expect(perf().loadedScene?.values['machine.seed']).toBe(a.values['machine.seed'])
+    } finally { restore() }
+  })
 })
+
+/** Route the singleton (used by dispatch and the performance machine) to an
+ *  isolated store, actions included, so takes reach its memory. */
+function routeSingletonTo(store: ReturnType<typeof createSceneStore>): () => void {
+  const original = useSceneStore.getState()
+  useSceneStore.setState(store.getState(), true)
+  const unsubscribe = store.subscribe((state) => useSceneStore.setState(state, true))
+  return () => {
+    unsubscribe()
+    useSceneStore.setState(original, true)
+  }
+}
 
 function sceneOf(store: ReturnType<typeof createSceneStore>, id: string) {
   return currentProject(store.getState().workspace!).scenes.find((s) => s.id === id)!
