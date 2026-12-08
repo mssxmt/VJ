@@ -1,6 +1,6 @@
 // Accelerator part vocabulary (a collider ring: C-yoke dipoles on rail-bed
 // stands, split quadrupoles, RF cavities under klystrons, an onion detector
-// with sliding sectors and split endcaps, beam bunches, cable trays):
+// with sliding sectors and split endcaps, beam bunches):
 // geometries and render style. Unit-sized like the base vocabulary, so the
 // grammar's scale is the world size. Type names carry the grammar's prefix:
 // vocabularies merge into one table.
@@ -20,7 +20,6 @@ export type AcceleratorPartType =
   | 'accMuon'
   | 'accEndcap'
   | 'accBunch'
-  | 'accTray'
 
 const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) =>
   new THREE.BoxGeometry(w, h, d).translate(x, y, z)
@@ -59,10 +58,14 @@ const wedge = (fIn: number, fOut: number, a0: number, a1: number, length: number
     s.closePath()
   }, length)
 
+/** How far a dipole's coil saddles (and the bus-bar lugs on them) reach
+ *  along the beam from its centre: proud of its faces at +-0.5. */
+export const DIPOLE_HALF_LENGTH = 0.59
+
 /** C-yoke dipole: beam along X, ring normal +Y, yoke back at +Z (toward the
  *  ring centre) and the gap open at -Z, so the magnet can slide off the beam
- *  toward the centre. Coil saddles stand proud of both faces; two jack rods
- *  hang below into the stand (seen only when the magnet lifts). */
+ *  toward the centre. Coil saddles stand proud of both faces; the underside
+ *  is flat at y = -0.5, where the stand meets it. */
 const DIPOLE_GEO = (() => {
   const parts: THREE.BufferGeometry[] = [
     box(1, 0.38, 1, 0, 0.31, 0),
@@ -73,40 +76,45 @@ const DIPOLE_GEO = (() => {
   ]
   for (const x of [-1, 1]) {
     for (const y of [-1, 1]) {
-      parts.push(box(0.1, 0.17, 0.7, x * 0.54, y * 0.235, -0.06))
-      parts.push(box(0.08, 0.07, 0.16, x * 0.6, y * 0.3, 0.2))
-      parts.push(box(0.04, 0.42, 1.06, x * 0.5, y * 0.31, 0))
+      parts.push(box(0.1, 0.17, 0.7, x * (DIPOLE_HALF_LENGTH - 0.05), y * 0.235, -0.06))
+      parts.push(box(0.08, 0.07, 0.16, x * (DIPOLE_HALF_LENGTH - 0.04), y * 0.3, 0.2))
+      parts.push(box(0.04, 0.4, 1.06, x * 0.5, y * 0.3, 0))
     }
   }
   for (let i = 0; i < 6; i++) parts.push(box(0.035, 1, 0.03, -0.42 + i * 0.168, 0, 0.51))
-  for (const x of [-0.3, 0.3]) {
-    parts.push(box(0.1, 0.08, 0.16, x, 0.54, 0.15))
-    parts.push(cylinder(0.05, 0.6, 8).translate(x, -0.8, 0.12))
-  }
+  for (const x of [-0.3, 0.3]) parts.push(box(0.1, 0.08, 0.16, x, 0.54, 0.15))
   return merge(parts)
 })()
 
-/** Pedestal under a dipole, top face at y = +0.5: a rail bed running along Z
- *  (the slide toward the ring centre), a column, a foot plate, gussets and
- *  jack sleeves. */
+/** Pedestal under a dipole: a rail bed running along Z (the slide toward the
+ *  ring centre) whose rails and jack heads top out at y = +0.5, a column, a
+ *  foot plate, gussets, and a screw jack under each head: one pair under the
+ *  magnet at home, one where it rests retracted. */
 const STAND_GEO = (() => {
   const parts: THREE.BufferGeometry[] = [
-    box(1, 0.18, 1, 0, 0.41, 0),
-    box(0.6, 0.62, 0.8, 0, -0.04, 0),
+    box(1, 0.18, 1, 0, 0.35, 0),
+    box(0.6, 0.64, 0.8, 0, -0.06, 0),
     box(1, 0.12, 1, 0, -0.44, 0),
   ]
   for (const x of [-1, 1]) {
-    parts.push(box(0.08, 0.05, 0.98, x * 0.3, 0.525, 0))
-    parts.push(box(0.05, 0.5, 0.7, x * 0.34, -0.1, 0))
-    for (const z of [-0.2, 0.28]) parts.push(cylinder(0.07, 0.06, 8).translate(x * 0.4, 0.53, z))
+    parts.push(box(0.08, 0.05, 0.98, x * 0.3, 0.465, 0))
+    parts.push(box(0.05, 0.5, 0.7, x * 0.325, -0.13, 0))
+    for (const z of [-0.2, 0.28]) {
+      parts.push(cylinder(0.07, 0.06, 8).translate(x * 0.4, 0.47, z))
+      parts.push(cylinder(0.05, 0.6, 8).translate(x * 0.4, -0.04, z))
+    }
   }
   return merge(parts)
 })()
 
+/** How far a quadrupole half reaches across the beam (its split lips). */
+export const QUAD_HALF_WIDTH = 0.62
+
 /** Upper half of a split quadrupole: beam along X, split plane y = 0, a
  *  crown and cheeks round a bore of radius ~0.18, two pole tips at ±45° with
- *  their coil ends proud of both faces, and bolts along the split lips. The
- *  lower half is the same piece turned half a turn about X. */
+ *  their coils, and bolts along the split lips. Nothing stands proud of its
+ *  end faces: on the short straights of a large ring it sits a hand's width
+ *  from the dipoles either side. */
 const QUAD_HALF_GEO = (() => {
   const parts: THREE.BufferGeometry[] = [
     box(1, 0.2, 1, 0, 0.4, 0),
@@ -115,9 +123,9 @@ const QUAD_HALF_GEO = (() => {
   ]
   for (const s of [-1, 1]) {
     parts.push(box(0.92, 0.2, 0.16, 0, 0.28, 0).rotateX(s * (Math.PI / 4)))
-    parts.push(box(1.16, 0.12, 0.26, 0, 0.3, 0).rotateX(s * (Math.PI / 4)))
-    parts.push(box(1, 0.06, 0.12, 0, 0.03, s * 0.56))
-    for (const x of [-0.3, 0, 0.3]) parts.push(cylinder(0.04, 0.06, 6).translate(x, 0.09, s * 0.56))
+    parts.push(box(1, 0.12, 0.26, 0, 0.3, 0).rotateX(s * (Math.PI / 4)))
+    parts.push(box(1, 0.06, 0.12, 0, 0.03, s * (QUAD_HALF_WIDTH - 0.06)))
+    for (const x of [-0.3, 0, 0.3]) parts.push(cylinder(0.04, 0.06, 6).translate(x, 0.09, s * (QUAD_HALF_WIDTH - 0.06)))
   }
   return merge(parts)
 })()
@@ -217,18 +225,6 @@ const ENDCAP_GEO = (() => {
 /** A beam bunch: a spindle of light along Y. */
 const BUNCH_GEO = lathe([[0, -0.5], [0.2, -0.36], [0.42, -0.14], [0.5, 0], [0.42, 0.14], [0.2, 0.36], [0, 0.5]], 10)
 
-/** Cable tray along X: a U-channel with three cable runs and saddles. */
-const TRAY_GEO = (() => {
-  const parts: THREE.BufferGeometry[] = [
-    box(1, 0.12, 1, 0, -0.44, 0),
-    box(1, 0.6, 0.08, 0, -0.2, 0.46),
-    box(1, 0.6, 0.08, 0, -0.2, -0.46),
-  ]
-  for (const z of [-0.26, 0, 0.26]) parts.push(cylinder(0.13, 1, 8).rotateZ(Math.PI / 2).translate(0, -0.24, z))
-  for (const x of [-0.4, 0, 0.4]) parts.push(box(0.04, 0.64, 1.02, x, -0.2, 0))
-  return merge(parts)
-})()
-
 export const ACCELERATOR_GEOMETRIES: Record<AcceleratorPartType, THREE.BufferGeometry> = {
   accDipole: DIPOLE_GEO,
   accStand: STAND_GEO,
@@ -240,15 +236,15 @@ export const ACCELERATOR_GEOMETRIES: Record<AcceleratorPartType, THREE.BufferGeo
   accMuon: MUON_GEO,
   accEndcap: ENDCAP_GEO,
   accBunch: BUNCH_GEO,
-  accTray: TRAY_GEO,
 }
 
-const ACCENT = set('accStand', 'accTray', 'accMuon', 'accQuadHalf', 'accTracker', 'pipe', 'flange', 'bolt', 'vent')
+const ACCENT = set('accStand', 'accMuon', 'accQuadHalf', 'accTracker', 'pipe', 'flange')
 
 export const ACCELERATOR_STYLE: PatternStyle = {
   // Heavy plant breathes; it does not burst. Every escape is a legal slide
-  // (dipoles off the beam, quadrupole halves apart, sectors outward); at 0.3
-  // the halves still flew clear of their pipe at groove reactivity.
+  // (dipoles off the beam, quadrupole halves apart, sectors outward; bunches
+  // never scatter); at 0.3 the halves still flew clear of their pipe at
+  // groove reactivity.
   scatter: 0.12,
   copyMode: 'ring',
   wireTypes: set('accDipole', 'accSector', 'accEndcap', 'accKlystron'),

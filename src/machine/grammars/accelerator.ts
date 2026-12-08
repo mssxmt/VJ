@@ -8,15 +8,18 @@
 // make: dipoles slide off the beam through their open gap and only then lift
 // on their jacks, quadrupole halves part about the pipe, the detector opens
 // as one assembly (endcap halves part, barrel sectors slide straight out),
-// klystrons rise and turn, bunches jump along their own orbit.
+// klystrons rise and turn, bunches jump along their own orbit (and never
+// scatter: an escape fixed per part points off the orbit in every pose but
+// the first).
 //
 // Ring frame (before the tilt): the main ring lies in XZ round the origin,
 // normal +Y, the detector at azimuth 0 (+X); bands climb round the ring
 // from the detector so the spectrum runs round it.
 import * as THREE from 'three'
-import { pick } from '../../lib/random'
+import { createRng, pick } from '../../lib/random'
 import type { MachineConfig, MachinePart, PartType } from '../generate'
 import { Grammar, aimY, basis, clampBand, type PartSpec, type Placement, type Vec3 } from '../grammarKit'
+import { DIPOLE_HALF_LENGTH, QUAD_HALF_WIDTH } from './acceleratorParts'
 
 const X = new THREE.Vector3(1, 0, 0)
 const Y = new THREE.Vector3(0, 1, 0)
@@ -39,9 +42,9 @@ const STAND: Vec3 = [0.4, 0.24, 0.72]
 /** Stand centre, radially from the beam line: its rail bed reaches in to
  *  where a retracted dipole rests. */
 const STAND_W = -0.19
-const TRAY: Vec3 = [0.8, 0.1, 0.16]
-const TRAY_W = 0.32
 const QUAD: Vec3 = [0.2, 0.32, 0.32]
+const DIPOLE_PROUD = (DIPOLE_HALF_LENGTH - 0.5) * DIPOLE[0]
+const QUAD_REACH = QUAD_HALF_WIDTH * QUAD[2]
 const TRANSFER_QUAD: Vec3 = [0.16, 0.24, 0.24]
 /** Quadrupole halves part symmetrically about the beam pipe. */
 const QUAD_SPLIT = [0, 0.05, 0.12] as const
@@ -71,13 +74,15 @@ const IP_GAP = 0.37
 export const SECTOR_OPEN = [0, 0.06, 0.18] as const
 export const ENDCAP_OPEN = [0, 0.14, 0.3] as const
 
-/** Tracker, interaction-region pipe, 8 barrel sectors, 4 endcap halves. */
-const IP_COST = 14
-/** Joint flange, 2 cavities, 2 klystrons. */
-const RF_COST = 5
-/** 6 dipoles, 6 pipes, 2 bunches; transfer pipe, its quadrupole pair and
- *  the injection flange. */
-const BOOSTER_COST = 18
+/** Tracker, interaction-region pipe, 8 barrel sectors and the straight
+ *  beyond; the 4 endcap halves close it when the budget allows. */
+const BARREL_COST = 11
+const ENDCAP_COST = 4
+/** Joint flange, 2 cavities, 2 klystrons, the joint's straight. */
+const RF_COST = 6
+/** 6 dipoles, 6 pipes, 2 bunches; transfer pipe, its quadrupole pair, the
+ *  injection flange and the joint's straight. */
+const BOOSTER_COST = 19
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 const turn = (axis: THREE.Vector3, a: number) => new THREE.Quaternion().setFromAxisAngle(axis, a)
@@ -92,6 +97,16 @@ const ringOf = (center: THREE.Vector3, n: THREE.Vector3, e1: THREE.Vector3): Rin
 const outOf = (r: Ring, a: number) => r.e1.clone().multiplyScalar(Math.cos(a)).addScaledVector(r.e2, Math.sin(a))
 const tangentOf = (r: Ring, a: number) => r.e1.clone().multiplyScalar(-Math.sin(a)).addScaledVector(r.e2, Math.cos(a))
 const pointOf = (r: Ring, a: number, radius: number) => r.center.clone().addScaledVector(outOf(r, a), radius)
+
+/** Bunch orbit radius for a ring of dipoles (length `len`, centres at
+ *  `radius`, one per `cellA`): midway between the ends and the middle of
+ *  the visible pipe straights between dipole faces, so the circle strays
+ *  least from the beam line (inside a dipole it is hidden). */
+function orbitRadius(radius: number, len: number, cellA: number): number {
+  const faceR = Math.hypot(radius, len / 2)
+  const straightHalf = cellA / 2 - Math.atan(len / 2 / radius)
+  return (faceR * (1 + Math.cos(straightHalf))) / 2
+}
 
 /** A dipole on a ring: its frame in every pose (home, slid off the beam,
  *  slid off and lifted). */
@@ -116,15 +131,9 @@ function carried(m: Magnet, type: PartType, scale: Vec3, local: THREE.Vector3): 
   }
 }
 
-/** Riders that fill the budget, in order, on every dipole in turn: a
- *  junction box and a louvre, then rows of bolts across the top. */
-function rider(j: number): { type: PartType; scale: Vec3; at: THREE.Vector3 } {
-  const top = DIPOLE[1] / 2
-  if (j === 0) return { type: 'box', scale: [0.14, 0.08, 0.1], at: v(-0.02, top + 0.04, 0.07) }
-  if (j === 1) return { type: 'vent', scale: [0.5, 0.42, 0.2], at: v(0, 0, DIPOLE[2] / 2 + 0.018) }
-  const k = j - 2
-  return { type: 'bolt', scale: [0.4, 0.4, 0.4], at: v(-0.2 + (k % 6) * 0.08, top, Math.floor(k / 6) % 2 ? -0.05 : -0.13) }
-}
+/** The junction box that takes up the budget's last few parts, one on a
+ *  dipole's top. */
+const RIDER = { type: 'box' as PartType, scale: [0.14, 0.08, 0.1] as Vec3, at: v(-0.02, DIPOLE[1] / 2 + 0.04, 0.07) }
 
 function pipe(from: THREE.Vector3, to: THREE.Vector3): Piece {
   const d = to.clone().sub(from)
@@ -132,7 +141,11 @@ function pipe(from: THREE.Vector3, to: THREE.Vector3): Piece {
 }
 
 interface Station { kind: 'ip' | 'dipole' | 'rf' | 'inject'; a: number; entry: THREE.Vector3; exit: THREE.Vector3; magnet?: Magnet }
-interface Straight { mid: THREE.Vector3; dir: THREE.Vector3; length: number; a: number; from: THREE.Vector3; to: THREE.Vector3; rf: boolean }
+interface Straight {
+  mid: THREE.Vector3; dir: THREE.Vector3; length: number; a: number; from: THREE.Vector3; to: THREE.Vector3; rf: boolean
+  /** The dipoles at its two ends, where there are any. */
+  ends: Magnet[]
+}
 
 export function generateAccelerator(config: MachineConfig): MachinePart {
   const g = new Grammar(config)
@@ -151,32 +164,39 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
     .multiply(turn(X, pick(rng, [-1, 1]) * pick(rng, [2, 3, 3, 4]) * (Math.PI / 12)))
     .multiply(turn(Z, pick(rng, [-1, 0, 0, 1]) * (Math.PI / 12)))
 
+  // The ring's character comes from a stream of its own, drawn in fixed
+  // counts before anything the budget sizes: g.add() consumes the shared
+  // stream, so drawn there the booster tilted differently in each role.
+  const look = createRng(Math.floor(rng() * 0x100000000))
+  const rfLate = look() < 0.5
+  const boosterTilt = pick(look, [-2, -1, 1, 2]) * (Math.PI / 12)
+
   // --- Plan: budget in priority order ----------------------------------------
+  // The ring stands on its stands before anything else is added: without
+  // them its retract has no rail bed and its lift no jacks.
   const dipoleCount = Math.min(left, 14, Math.max(3, Math.round(4 + R * 0.085)))
   take(dipoleCount)
-  const ip = R >= 28 && take(IP_COST)
+  const piped = take(dipoleCount)
+  const stands = piped && take(dipoleCount)
+  const ip = R >= 28 && stands && left >= BARREL_COST + 2 && take(BARREL_COST)
   const bunchCount = Math.min(left, left >= 30 ? 6 : left >= 12 ? 4 : 2)
   take(bunchCount)
-  const rf = R >= 55 && dipoleCount >= 8 && take(RF_COST)
-  const booster = R >= 95 && dipoleCount >= 10 && take(BOOSTER_COST)
+  const endcaps = ip && take(ENDCAP_COST)
+  const rf = R >= 55 && dipoleCount >= 8 && stands && take(RF_COST)
+  const booster = R >= 95 && dipoleCount >= 10 && stands && take(BOOSTER_COST)
+  const muon = endcaps && take(8)
   const V = dipoleCount + (rf ? 1 : 0) + (booster ? 1 : 0)
-  const piped = V + (ip ? 1 : 0) >= 3 && take(V + (ip ? 1 : 0))
-  const muon = ip && take(8)
 
   const ipSpan = ip ? 2 * (IP_HALF + IP_GAP) : 0
   const rho = Math.max(MIN_RADIUS, (V * CELL + ipSpan) / TAU)
   const phiIP = ip ? (IP_HALF + IP_GAP) / rho : 0
   const cellA = (TAU - 2 * phiIP) / V
-  // Bunches orbit midway between the ends and the middle of the visible
-  // pipe straights between dipole faces (inside a dipole they are hidden).
-  const faceR = Math.hypot(rho, DIPOLE[0] / 2)
-  const straightHalf = cellA / 2 - Math.atan(DIPOLE[0] / 2 / rho)
-  const rhoB = (faceR * (1 + Math.cos(straightHalf))) / 2
+  const rhoB = orbitRadius(rho, DIPOLE[0], cellA)
   const main = ringOf(v(0, 0, 0), Y.clone(), X.clone())
   const band = (a: number) => clampBand(((((a % TAU) + TAU) % TAU) / TAU) * 7)
   const vertexA = (k: number) => phiIP + (k + 0.5) * cellA
   const kInject = booster ? Math.floor(V / 2) : -1
-  const kRF = rf ? pick(rng, [Math.round(V / 4), Math.round((3 * V) / 4)]) : -1
+  const kRF = rf ? Math.round(((rfLate ? 3 : 1) * V) / 4) : -1
 
   const stations: Station[] = []
   const ipCentre = pointOf(main, 0, rhoB - IP_HALF ** 2 / (4 * rhoB))
@@ -211,6 +231,7 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
       return {
         mid, dir: d.clone().normalize(), length: d.length(), a: Math.atan2(mid.z, mid.x),
         from: s.exit, to: next.entry, rf: s.kind === 'rf' || next.kind === 'rf',
+        ends: [s.magnet, next.magnet].filter((m): m is Magnet => m !== undefined),
       }
     })
     : []
@@ -221,16 +242,22 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
   if (rf) left += 2 * (2 - cavities.length)
 
   // Quadrupoles: the final-focus pair either side of the detector first,
-  // then every other straight, the stands, then the rest.
-  const fits = (s: Straight) => !s.rf && s.length >= QUAD[0] + 0.14
+  // then every other straight, then the rest. A quadrupole needs room at
+  // each end for the dipole's proud coil saddles, and more where the
+  // straight meets the dipole at an angle (the corner closes on the face).
+  const room = (s: Straight) =>
+    Math.max(0.01, ...s.ends.map((m) => {
+      const cos = Math.abs(s.dir.dot(m.t))
+      return DIPOLE_PROUD / cos + (QUAD_REACH * Math.sqrt(1 - cos * cos)) / cos
+    }))
+  const fits = (s: Straight) => !s.rf && s.length >= QUAD[0] + 2 * room(s) + 0.01
   const focus = ip && straights.length > 0 ? [straights[0], straights[straights.length - 1]].filter(fits) : []
   const lattice = straights.filter((s) => fits(s) && !focus.includes(s))
   const quads: Straight[] = []
-  for (const s of [...focus, ...lattice.filter((_, i) => i % 2 === 0)]) if (take(2)) quads.push(s)
+  for (const s of [...focus, ...lattice.filter((_, i) => i % 2 === 0), ...lattice.filter((_, i) => i % 2 === 1)]) {
+    if (take(2)) quads.push(s)
+  }
   const magnets = stations.flatMap((s) => (s.magnet ? [s.magnet] : []))
-  const stands = take(magnets.length)
-  for (const s of lattice.filter((_, i) => i % 2 === 1)) if (take(2)) quads.push(s)
-  const trays = take(magnets.length)
   const riders = magnets.map(() => 0)
   for (let i = 0; left > 0; i++, left--) riders[i % riders.length]++
 
@@ -273,10 +300,7 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
   // retract direction, so a breathing magnet also slides off the beam.
   magnets.forEach((m, i) => {
     const pieces: Piece[] = [{ type: 'accDipole', scale: DIPOLE, at: m.frames }]
-    for (let j = 0; j < riders[i]; j++) {
-      const r = rider(j)
-      pieces.push(carried(m, r.type, r.scale, r.at))
-    }
+    for (let j = 0; j < riders[i]; j++) pieces.push(carried(m, RIDER.type, RIDER.scale, RIDER.at))
     emit(pieces, { band: band(m.a), escape: m.out.clone().negate(), cohort: cohorts++, link: pieces.length > 1 ? links++ : undefined })
   })
   for (const s of straights) fixed(pipe(s.from, s.to), band(s.a))
@@ -284,19 +308,10 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
   for (const s of stations) {
     if (s.kind === 'rf' || s.kind === 'inject') fixed({ type: 'flange', scale: [0.15, 0.3, 0.15], at: [place(s.exit, aimY(tangentOf(main, s.a)))] }, band(s.a))
   }
-  if (stands || trays) {
-    const cellLen = cellA * rho
-    for (const m of magnets) {
-      const home = m.frames[0]
-      if (stands) {
-        const at = home.position.clone().addScaledVector(m.out, STAND_W).addScaledVector(m.n, -(DIPOLE[1] + STAND[1]) / 2)
-        fixed({ type: 'accStand', scale: STAND, at: [place(at, home.quaternion.clone())] }, band(m.a))
-      }
-      if (trays) {
-        const at = home.position.clone().addScaledVector(m.out, TRAY_W).addScaledVector(m.n, -0.26)
-        fixed({ type: 'accTray', scale: [Math.min(TRAY[0], cellLen * 0.85), TRAY[1], TRAY[2]], at: [place(at, home.quaternion.clone())] }, band(m.a))
-      }
-    }
+  for (const m of stands ? magnets : []) {
+    const home = m.frames[0]
+    const at = home.position.clone().addScaledVector(m.out, STAND_W).addScaledVector(m.n, -(DIPOLE[1] + STAND[1]) / 2)
+    fixed({ type: 'accStand', scale: STAND, at: [place(at, home.quaternion.clone())] }, band(m.a))
   }
 
   // RF straight: cavities on the beam, klystrons over them that rise off
@@ -332,7 +347,7 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
       }
       emit(pieces, { band: 0, escape: b, cohort: cohorts++, link: detector })
     }
-    for (const side of [-1, 1]) {
+    for (const side of endcaps ? [-1, 1] : []) {
       for (const h of [Y.clone(), Y.clone().negate()]) {
         const q = basis(h, ipAxis)
         const at = ENDCAP_OPEN.map((o) => place(ipCentre.clone().addScaledVector(ipAxis, side * ENDCAP_S).addScaledVector(h, o), q.clone()))
@@ -349,7 +364,7 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
       const a = a0 + (k * TAU) / (3 * bunchCount)
       return place(pointOf(main, a, rhoB), aimY(tangentOf(main, a)))
     })
-    emit([{ type: 'accBunch', scale: MAIN_BUNCH, at }], { band: 6, escape: tangentOf(main, a0), spin: spinMain })
+    emit([{ type: 'accBunch', scale: MAIN_BUNCH, at }], { band: 6, anchored: true, spin: spinMain })
   }
 
   // Booster: tilted about the injection azimuth and dropped along its own
@@ -358,7 +373,7 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
   if (booster) {
     const aInj = vertexA(kInject)
     const hinge = outOf(main, aInj)
-    const nB = Y.clone().applyQuaternion(turn(hinge, pick(rng, [-2, -1, 1, 2]) * (Math.PI / 12)))
+    const nB = Y.clone().applyQuaternion(turn(hinge, boosterTilt))
     const ringB = ringOf(nB.clone().multiplyScalar(-BOOSTER_DROP), nB, hinge.clone())
     const bm = Array.from({ length: 6 }, (_, k) => magnetAt(ringB, (k * TAU) / 6, BOOSTER_RADIUS, BOOSTER_RETRACT, BOOSTER_LIFT))
     for (const m of bm) emit([{ type: 'accDipole', scale: BOOSTER_DIPOLE, at: m.frames }], { band: 5, escape: m.out.clone().negate() })
@@ -367,7 +382,7 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
       const from = m.frames[0].position.clone().addScaledVector(m.t, BOOSTER_DIPOLE[0] / 2)
       fixed(pipe(from, next.frames[0].position.clone().addScaledVector(next.t, -BOOSTER_DIPOLE[0] / 2)), 5)
     })
-    const rb = (BOOSTER_RADIUS * (1 + Math.cos(Math.PI / 6))) / 2
+    const rb = orbitRadius(BOOSTER_RADIUS, BOOSTER_DIPOLE[0], TAU / 6)
     const spinBooster = { axis: nB.clone(), rate: -1.5, group: 1 }
     for (let j = 0; j < 2; j++) {
       const a0 = TAU / 12 + j * Math.PI
@@ -375,7 +390,7 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
         const a = a0 + (k * TAU) / 18
         return place(pointOf(ringB, a, rb), aimY(tangentOf(ringB, a)))
       })
-      emit([{ type: 'accBunch', scale: BOOSTER_BUNCH, at }], { band: 6, escape: tangentOf(ringB, a0), spin: spinBooster })
+      emit([{ type: 'accBunch', scale: BOOSTER_BUNCH, at }], { band: 6, anchored: true, spin: spinBooster })
     }
     // Transfer line: out of the first booster dipole's open gap, up to the
     // injection joint.

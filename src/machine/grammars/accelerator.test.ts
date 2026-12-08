@@ -4,6 +4,7 @@ import type { MachineConfig, MachinePart, PartPose } from '../generate'
 import { generatePattern } from '../patternGenerators'
 import { PART_GEOMETRIES, type RenderedPartType } from '../partStyles'
 import { BARREL_HALF, ENDCAP_OPEN, LIFT, RETRACT, SECTOR_OPEN } from './accelerator'
+import { ACCELERATOR_GEOMETRIES } from './acceleratorParts'
 
 const base: MachineConfig = {
   pattern: 'accelerator', seed: 42, complexity: 0.6, partCount: 100, symmetry: 1, scaleSpread: 0.5,
@@ -11,9 +12,13 @@ const base: MachineConfig = {
 // The generic suite's seeds plus the Neon Architecture preset.
 const SEEDS = [1, 42, 777, 2024, 5150, 9998, 3310]
 // Neon Architecture plays at 100; its roles go from 25 (outro) to 120.
-const BUDGETS = [14, 25, 35, 60, 100, 120]
+const BUDGETS = [14, 25, 29, 35, 60, 100, 120]
+// Neon Architecture's roles (presets/scenes.ts scaling its partCount 100):
+// outro 25, intro 35, groove/break/detail 100, build/drop/wide 120.
+const ROLE_BUDGETS = [25, 35, 100, 120]
 const X = new THREE.Vector3(1, 0, 0)
 const Y = new THREE.Vector3(0, 1, 0)
+const Z = new THREE.Vector3(0, 0, 1)
 
 const vec = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2])
 const quat = (r: readonly number[]) => new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0], r[1], r[2], 'XYZ'))
@@ -136,6 +141,7 @@ describe('accelerator grammar', () => {
       const centre = vec(tracker.position)
       const beam = localAxis(tracker.rotation, Y)
       const pieces = parts.filter((p) => DETECTOR.has(p.type))
+      for (const p of pieces) expect(p.poseLink).toBeDefined()
       expect(new Set(pieces.map((p) => p.poseLink)).size).toBe(1)
       for (const p of pieces) expect(posesOf(p)).toHaveLength(SECTOR_OPEN.length)
       const sectors = pieces.filter((p) => p.type === 'accSector')
@@ -225,21 +231,148 @@ describe('accelerator grammar', () => {
       }
       if (groups.has(0)) expect(Math.abs(height0(groups.get(0)!))).toBeLessThan(1e-6)
       if (partCount >= 25) {
-        // They ride the beam line itself: the pipes, and the dipoles' axes
-        // where the pipe is hidden in the gap.
+        // The spin carries every bunch round its whole circle, and the whole
+        // circle rides the beam line: the pipes, and the dipoles' axes where
+        // the pipe is hidden in the gap. Inside the detector it is hidden.
         const line = [
           ...parts.filter((p) => p.type === 'pipe').map((p) => axisOf(p, Y)),
           ...parts.filter((p) => p.type === 'accDipole').map((p) => axisOf(p, X)),
         ]
-        for (const b of groups.get(0) ?? []) {
-          for (const pose of posesOf(b)) {
-            const at = vec(pose.position)
+        const hidden = detectorInterior(parts)
+        for (const bunches of groups.values()) {
+          const axis = vec(bunches[0].spin!.axis)
+          const p0 = vec(bunches[0].position)
+          const centre = axis.clone().multiplyScalar(p0.dot(axis))
+          const arm = p0.clone().sub(centre)
+          for (let i = 0; i < 720; i++) {
+            const at = arm.clone().applyAxisAngle(axis, (i / 720) * Math.PI * 2).add(centre)
+            if (hidden(at)) continue
             expect(Math.min(...line.map((l) => l.closestPointToPoint(at, true, new THREE.Vector3()).distanceTo(at)))).toBeLessThan(0.05)
           }
         }
       }
       if (groups.has(1)) expect(Math.sign(groups.get(1)![0].spin!.rate)).toBe(-Math.sign(groups.get(0)![0].spin!.rate))
     })
+  })
+
+  it('never scatters a bunch off its orbit: a bunch holds its pose or slides along its own tangent', () => {
+    each((parts) => {
+      for (const b of parts.filter((p) => p.type === 'accBunch')) {
+        if (b.anchored) continue
+        const axis = vec(b.spin!.axis)
+        const escape = vec(b.escape!)
+        expect(Math.abs(escape.dot(axis))).toBeLessThan(1e-6)
+        for (const pose of posesOf(b)) {
+          const at = vec(pose.position)
+          const radial = at.clone().sub(axis.clone().multiplyScalar(at.dot(axis))).normalize()
+          expect(Math.abs(escape.dot(radial))).toBeLessThan(1e-6)
+        }
+      }
+    })
+  })
+
+  it('keeps its character across the role budgets of one world: a larger role grows the plant, never a different ring', () => {
+    const axisOfGroup = (parts: MachinePart[], group: number) => {
+      const b = parts.find((p) => p.type === 'accBunch' && p.spin?.group === group)
+      return b ? vec(b.spin!.axis) : null
+    }
+    for (const seed of SEEDS) {
+      const builds = ROLE_BUDGETS.map((partCount) => generatePattern({ ...base, seed, partCount }).children)
+      const main = builds.map((parts) => axisOfGroup(parts, 0)!)
+      for (const n of main) expect(n.toArray()).toEqual(main[0].toArray())
+      // The booster tilts by the same step the same way (its hinge follows
+      // the injection joint, which a larger ring moves by half a cell).
+      const boosted = builds.filter((parts) => axisOfGroup(parts, 1))
+      expect(boosted).toHaveLength(2)
+      const [a, b] = boosted.map((parts) => axisOfGroup(parts, 1)!)
+      expect(a.dot(main[0])).toBeCloseTo(b.dot(main[0]), 9)
+      const tiltA = main[0].clone().cross(a)
+      const tiltB = main[0].clone().cross(b)
+      expect(tiltA.dot(tiltB)).toBeGreaterThan(0.99 * tiltA.length() * tiltB.length())
+      // The RF straight stays on the same side of the detector.
+      const sides = builds
+        .filter((parts) => parts.some((p) => p.type === 'accCavity'))
+        .map((parts) => {
+          const d = vec(parts.find((p) => p.type === 'accTracker')!.position)
+          const c = vec(parts.find((p) => p.type === 'accCavity')!.position)
+          return Math.sign(d.cross(c).dot(main[0]))
+        })
+      expect(sides.length).toBeGreaterThanOrEqual(2)
+      for (const side of sides) expect(side).toBe(sides[0])
+    }
+  })
+
+  it('stands every main-ring dipole on a rail bed that carries it through its retract, touching it without biting in', () => {
+    const standBox = boxOf('accStand')
+    const dipoleBox = boxOf('accDipole')
+    for (const seed of SEEDS) {
+      for (const partCount of ROLE_BUDGETS) {
+        const parts = generatePattern({ ...base, seed, partCount }).children
+        const n = ringNormal(parts)!
+        const stands = parts.filter((p) => p.type === 'accStand')
+        const dipoles = parts.filter(isMainDipole)
+        expect(stands).toHaveLength(dipoles.length)
+        for (const d of dipoles) {
+          const home = vec(d.position)
+          const s = stands.reduce((a, b) => (vec(a.position).distanceTo(home) < vec(b.position).distanceTo(home) ? a : b))
+          expect(sameTurn(s.rotation, d.rotation)).toBe(true)
+          const top = vec(s.position).dot(n) + standBox.max.y * s.scale[1]
+          const underside = home.dot(n) + dipoleBox.min.y * d.scale[1]
+          expect(top).toBeCloseTo(underside, 9)
+          const inward = localAxis(d.rotation, Z)
+          const across = (p: THREE.Vector3) => p.clone().sub(vec(s.position)).dot(inward)
+          for (const at of [home, home.clone().addScaledVector(inward, RETRACT)]) {
+            expect(across(at)).toBeGreaterThan(standBox.min.z * s.scale[2])
+            expect(across(at)).toBeLessThan(standBox.max.z * s.scale[2])
+          }
+        }
+      }
+    }
+  })
+
+  it('keeps every quadrupole clear of the dipoles either side of it, at any partCount', () => {
+    // Swept over the whole range: the tightest straights a quadrupole still
+    // fits sit at budgets between the role budgets.
+    const hits: string[] = []
+    for (const seed of SEEDS) {
+      for (let partCount = 4; partCount <= 120; partCount++) {
+        const parts = generatePattern({ ...base, seed, partCount }).children
+        const dipoles = parts.filter((p) => p.type === 'accDipole')
+        for (const q of parts.filter((p) => p.type === 'accQuadHalf')) {
+          const qHome = posesOf(q)[0]
+          for (const d of dipoles) {
+            if (vec(q.position).distanceTo(vec(d.position)) > 0.9) continue
+            const dHome = posesOf(d)[0]
+            const bites = verticesOf(q, qHome).some((c) => inside(d, dHome, c)) || verticesOf(d, dHome).some((c) => inside(q, qHome, c))
+            if (bites) hits.push(`seed ${seed} partCount ${partCount} quad ${q.id} dipole ${d.id}`)
+          }
+        }
+      }
+    }
+    expect(hits).toEqual([])
+  })
+
+  it('never stacks two parts of a kind in one place and attitude, at any partCount', () => {
+    const stacked: string[] = []
+    for (const seed of SEEDS) {
+      for (let partCount = 4; partCount <= 120; partCount++) {
+        const seen = new Set<string>()
+        for (const p of generatePattern({ ...base, seed, partCount }).children) {
+          const key = `${p.type} ${[...p.position, ...p.rotation].map((x) => x.toFixed(5)).join()}`
+          if (seen.has(key)) stacked.push(`seed ${seed} partCount ${partCount}: ${key}`)
+          seen.add(key)
+        }
+      }
+    }
+    expect(stacked).toEqual([])
+  })
+
+  it('reaches every piece of its vocabulary within the partCount range', () => {
+    const seen = new Set<string>()
+    for (let partCount = 4; partCount <= 120; partCount++) {
+      for (const p of generatePattern({ ...base, seed: 3310, partCount }).children) seen.add(p.type)
+    }
+    for (const type of Object.keys(ACCELERATOR_GEOMETRIES)) expect(seen).toContain(type)
   })
 
   it('lights the ring as a spectrum: dipole bands climb around the ring from the detector', () => {
@@ -324,3 +457,39 @@ function axisOf(p: MachinePart, local: THREE.Vector3): THREE.Line3 {
   const half = localAxis(p.rotation, local).multiplyScalar(p.scale[i] / 2)
   return new THREE.Line3(vec(p.position).sub(half), vec(p.position).add(half))
 }
+
+/** A geometry's own bounding box (unit space). */
+function boxOf(type: string): THREE.Box3 {
+  const geo = PART_GEOMETRIES[type as RenderedPartType]
+  if (!geo.boundingBox) geo.computeBoundingBox()
+  return geo.boundingBox!
+}
+
+/** Whether point c lies strictly inside a part's bounding box at a pose. */
+function inside(p: MachinePart, pose: PartPose, c: THREE.Vector3): boolean {
+  const m = new THREE.Matrix4().compose(vec(pose.position), quat(pose.rotation), vec(p.scale)).invert()
+  const u = c.clone().applyMatrix4(m)
+  const { min, max } = boxOf(p.type)
+  const e = 1e-6
+  return u.x > min.x + e && u.x < max.x - e && u.y > min.y + e && u.y < max.y - e && u.z > min.z + e && u.z < max.z - e
+}
+
+/** Points the detector hides from view: within its slabs along the beam and
+ *  inside its barrel across it. Nothing hides when there is no detector. */
+function detectorInterior(parts: MachinePart[]): (p: THREE.Vector3) => boolean {
+  const tracker = parts.find((p) => p.type === 'accTracker')
+  if (!tracker) return () => false
+  const centre = vec(tracker.position)
+  const beam = localAxis(tracker.rotation, Y)
+  let reach = 0
+  for (const p of parts.filter((q) => DETECTOR.has(q.type))) {
+    reach = Math.max(reach, Math.abs(vec(p.position).sub(centre).dot(beam)) + p.scale[1] / 2)
+  }
+  return (p) => {
+    const d = p.clone().sub(centre)
+    const s = d.dot(beam)
+    return Math.abs(s) < reach && d.sub(beam.clone().multiplyScalar(s)).length() < 0.3
+  }
+}
+
+
