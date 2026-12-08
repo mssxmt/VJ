@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applySceneValues, captureSceneValues, resetParams, useParamStore } from '../control/store'
+import { useHoldStore } from '../control/holds'
 import { useLookStore } from './look'
 import { usePerformanceStore } from '../performance/store'
 import { dispatch } from '../control/commands'
@@ -9,11 +10,20 @@ import { PRESET_PROJECT_ID, buildPresetProject } from '../presets'
 
 class MemoryRepository implements SceneRepository {
   saved: WorkspaceDocument | null = null
+  memory: unknown = null
   failure: Error | null = null
   barrier: Promise<void> | null = null
 
   async load() {
     return structuredClone(this.saved)
+  }
+
+  async loadMemory() {
+    return structuredClone(this.memory)
+  }
+
+  async saveMemory(memory: unknown) {
+    this.memory = structuredClone(memory)
   }
 
   async save(workspace: WorkspaceDocument) {
@@ -387,3 +397,126 @@ describe('variation workflow', () => {
     expect(captureSceneValues()['machine.seed']).toBe(active.values['machine.seed'])
   })
 })
+
+describe('scene memory: a scene comes back the way it left the program', () => {
+  beforeEach(() => useHoldStore.getState().clear())
+
+  /** A (on air after boot) and its duplicate B, both saved. */
+  async function twoScenes() {
+    const { repository, store } = await setup()
+    const a = store.getState().draft!
+    await store.getState().duplicateScene(a.id)
+    const b = store.getState().draft!
+    return { repository, store, a, b }
+  }
+
+  it('recalls the tweaks a scene had when another scene replaced it', async () => {
+    const { store, a, b } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().recallScene(b))
+    expect(captureSceneValues()['machine.seed']).toBe(b.values['machine.seed'])
+
+    const back = store.getState().recallScene(a)
+    expect(back.values['machine.seed']).toBe(4321)
+    expect(back.name).toBe(a.name)
+    store.getState().commitProgram(back)
+    expect(captureSceneValues()['machine.seed']).toBe(4321)
+    // B left untouched: nothing to remember.
+    expect(store.getState().memory[b.id]).toBeUndefined()
+    expect(store.getState().recallScene(b)).toBe(b)
+  })
+
+  it('remembers the look that was on air, not only the numbers', async () => {
+    const { store, a, b } = await twoScenes()
+    store.getState().selectScene(a.id, true)
+    store.getState().setDraftLook({ palette: { main: '#123456', accent: '#010203', emission: '#abcdef' } })
+    store.getState().previewDraft()
+    store.getState().commitProgram(store.getState().recallScene(b))
+    expect(store.getState().recallScene(a).palette.main).toBe('#123456')
+  })
+
+  it('keeps the memory across a reload and boots the remembered version on air', async () => {
+    const { repository, store, a, b } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().recallScene(b))
+    store.getState().commitProgram(store.getState().recallScene(a))
+    await store.getState().flushMemory()
+
+    resetParams()
+    const restarted = createSceneStore(repository)
+    await restarted.getState().initialize()
+    expect(restarted.getState().memory[a.id]?.values['machine.seed']).toBe(4321)
+    expect(captureSceneValues()['machine.seed']).toBe(4321)
+  })
+
+  it('Reset forgets the memory and puts the saved version back on air when it is playing', async () => {
+    const { store, a, b } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().recallScene(b))
+    store.getState().commitProgram(store.getState().recallScene(a))
+
+    store.getState().resetSceneMemory(a.id)
+    expect(store.getState().memory[a.id]).toBeUndefined()
+    expect(captureSceneValues()['machine.seed']).toBe(a.values['machine.seed'])
+    store.getState().commitProgram(store.getState().recallScene(b))
+    expect(store.getState().memory[a.id]).toBeUndefined()
+  })
+
+  it('re-launching the scene on air loads it as stored instead of remembering over it', async () => {
+    const { store, a } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().recallScene(a))
+    expect(captureSceneValues()['machine.seed']).toBe(a.values['machine.seed'])
+    expect(store.getState().memory[a.id]).toBeUndefined()
+  })
+
+  it('does not remember a variation candidate as the scene it was rolled from', async () => {
+    const { store, a, b } = await twoScenes()
+    store.getState().selectScene(a.id, true)
+    store.getState().rollVariations('remix')
+    store.getState().tryCandidate(0)
+    store.getState().revertCandidatePreview()
+    expect(store.getState().memory[a.id]).toBeUndefined()
+    store.getState().commitProgram(store.getState().recallScene(b))
+    expect(store.getState().memory[a.id]).toBeUndefined()
+  })
+
+  it('saving new values for a scene drops its memory', async () => {
+    const { store, a, b } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().recallScene(b))
+    store.getState().selectScene(a.id, true)
+    store.getState().setDraftParam('machine.seed', 99)
+    await store.getState().save()
+    expect(store.getState().memory[a.id]).toBeUndefined()
+    expect(store.getState().recallScene(sceneOf(store, a.id)).values['machine.seed']).toBe(99)
+  })
+
+  it('drops stored memory for scenes that no longer exist and malformed entries, without failing the load', async () => {
+    const { repository, store, a, b } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().recallScene(b))
+    await store.getState().flushMemory()
+    const stored = repository.memory as { version: number; scenes: unknown[] }
+    stored.scenes.push({ ...a, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { id: b.id, values: 'broken' })
+    const restarted = createSceneStore(repository)
+    await restarted.getState().initialize()
+    expect(restarted.getState().status).toBe('ready')
+    expect(Object.keys(restarted.getState().memory)).toEqual([a.id])
+  })
+
+  it('a pad launch takes the remembered version onto the deck', async () => {
+    const { store, a, b } = await twoScenes()
+    useParamStore.getState().setParam('machine.seed', 4321)
+    store.getState().commitProgram(store.getState().recallScene(b))
+    mirrorToSingleton(store)
+    useSceneStore.setState({ memory: store.getState().memory })
+    dispatch({ type: 'scene.launch', sceneId: a.id }, 'ui')
+    expect(usePerformanceStore.getState().pending?.scene.values['machine.seed']).toBe(4321)
+    usePerformanceStore.getState().cancelPending()
+  })
+})
+
+function sceneOf(store: ReturnType<typeof createSceneStore>, id: string) {
+  return currentProject(store.getState().workspace!).scenes.find((s) => s.id === id)!
+}

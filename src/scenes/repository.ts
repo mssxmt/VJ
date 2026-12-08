@@ -4,6 +4,7 @@ import type { SceneRepository } from './types'
 const DATABASE = 'vj-scenes'
 const STORE = 'workspace'
 const KEY = 'current'
+const MEMORY_KEY = 'memory'
 /** Must match src/assets/repository.ts — one database, one schema version. */
 const DB_VERSION = 2
 
@@ -79,6 +80,24 @@ export const sceneRepository: SceneRepository = {
     const database = await openDatabase()
     try {
       await committedRequest(database, 'readwrite', (store) => store.put(validated, KEY))
+    } finally {
+      database.close()
+    }
+  },
+  // Validated by the store on load (parseMemory), which drops bad entries.
+  async loadMemory() {
+    const database = await openDatabase()
+    try {
+      const entry = await committedRequest(database, 'readonly', (store) => store.openCursor(MEMORY_KEY))
+      return entry === null ? null : entry.value
+    } finally {
+      database.close()
+    }
+  },
+  async saveMemory(memory) {
+    const database = await openDatabase()
+    try {
+      await committedRequest(database, 'readwrite', (store) => store.put(memory, MEMORY_KEY))
     } finally {
       database.close()
     }

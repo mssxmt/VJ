@@ -113,4 +113,9 @@ export interface WorkspaceDocument {
 export interface SceneRepository {
   load(): Promise<WorkspaceDocument | null>
   save(workspace: WorkspaceDocument): Promise<void>
+  /** Scene memory (scenes/memory.ts), stored beside the workspace rather than
+   *  in it: it changes on every take, and a workspace save in flight would
+   *  otherwise race it. Optional — without it memory lasts the session. */
+  loadMemory?(): Promise<unknown>
+  saveMemory?(memory: unknown): Promise<void>
 }

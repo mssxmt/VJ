@@ -89,7 +89,7 @@ function tryVariation(t: number): void {
   const playing = project.scenes.find((s) => s.id === project.activeSceneId)
   if (!playing) return
   try {
-    const varied = randomizeScene({ scene: playing, mode: 'variation', seed: Math.floor(Math.random() * 0xffffffff) })
+    const varied = randomizeScene({ scene: sceneState.recallScene(playing), mode: 'variation', seed: Math.floor(Math.random() * 0xffffffff) })
     // Transient document (not saved); the take lands it on the live surface.
     perf.take({ ...varied, id: crypto.randomUUID() }, 'crossfade', 'off', 4)
   } catch {
@@ -108,7 +108,7 @@ function directAdvance(): void {
   const index = project.scenes.findIndex((s) => s.id === project.activeSceneId)
   const next = (index + 1) % project.scenes.length
   useDirectorStore.setState({ lastLaunched: project.scenes[next].id })
-  perf.take(project.scenes[next], 'crossfade', 'bar', 4)
+  perf.take(sceneState.recallScene(project.scenes[next]), 'crossfade', 'bar', 4)
 }
 
 void useParamStore

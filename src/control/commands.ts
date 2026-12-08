@@ -59,7 +59,7 @@ function launchSceneDoc(sceneId: string, quantize: Quantize): CommandResult {
   // scene from another project plays without becoming this project's
   // "playing" scene (that id must exist in the project).
   if (project.id === state.workspace.activeProjectId) state.cutScene(scene.id)
-  usePerformanceStore.getState().take(scene, kind, effectiveQuantize)
+  usePerformanceStore.getState().take(state.recallScene(scene), kind, effectiveQuantize)
   return { status: 'accepted' }
 }
 

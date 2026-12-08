@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { getParam, normalizeParamValue } from '../control/params'
 import { applySceneValues, captureSceneValues } from '../control/store'
-import { applySceneLook, sameLook } from './look'
+import { applySceneLook, sameLook, useLookStore } from './look'
+import { liveVariant, parseMemory, recallFrom, sameLiveState, serializeMemory, type SceneMemory } from './memory'
 import { createScene as newScene, createWorkspace } from './defaults'
 import { defaultLayerParams, normalizeLayerParams } from '../visuals/registry'
 import { exportProjectArchive, importProjectArchive } from '../assets/archive'
@@ -25,6 +26,8 @@ interface SceneState {
   pendingRecovery: RecoveryDraft | null
   candidates: SceneCandidate[] | null
   previewingCandidate: boolean
+  /** Last on-air state of scenes that left the program with live tweaks. */
+  memory: SceneMemory
   initialize: () => Promise<void>
   selectScene: (id: string, discard?: boolean) => void
   selectProject: (id: string, discard?: boolean) => void
@@ -66,6 +69,12 @@ interface SceneState {
   importProject: (json: string, discard?: boolean) => Promise<void>
   clearError: () => void
   flushRecovery: () => Promise<void>
+  /** Put a launched scene on the program (the performance machine's commit). */
+  commitProgram: (scene: SceneDocument) => void
+  /** The scene as it should come back on air: memory over the saved document. */
+  recallScene: (scene: SceneDocument) => SceneDocument
+  resetSceneMemory: (id: string) => void
+  flushMemory: () => Promise<void>
 }
 
 interface LiveControls {
@@ -126,6 +135,10 @@ export function createSceneStore(
   /** [bank, slot] pads the deleted scene occupied, for Undo delete. */
   let deletedPads: [number, number][] = []
   let allowEditingDuringSave = false
+  /** The scene on the program. Transient (variation candidates) is never
+   *  remembered as the scene it was rolled from. */
+  let onAir: { id: string; transient: boolean } | null = null
+  let memoryWrites: Promise<void> = Promise.resolve()
 
   function queueSave(workspace: WorkspaceDocument): Promise<void> {
     const snapshot = parseWorkspace(workspace)
@@ -198,6 +211,42 @@ export function createSceneStore(
         scheduleRecovery()
       }
     }
+    const writeMemory = (memory: SceneMemory) => {
+      set({ memory })
+      const save = repository.saveMemory?.bind(repository)
+      if (!save) return
+      const snapshot = serializeMemory(memory)
+      memoryWrites = memoryWrites.then(() => save(snapshot)).catch(fail)
+    }
+    const setMemory = (id: string, scene: SceneDocument | null) => {
+      const current = get().memory
+      if (!scene && !Object.hasOwn(current, id)) return
+      const next = { ...current }
+      if (scene) next[id] = scene
+      else delete next[id]
+      writeMemory(next)
+    }
+    const rememberOnAir = (incomingId: string) => {
+      // Re-launching the scene on air loads it as stored; remembering the
+      // outgoing state here would hand the next launch an older picture
+      // than the one the take is about to show.
+      if (!onAir || onAir.transient || onAir.id === incomingId) return
+      const workspace = get().workspace
+      const found = workspace ? findScene(workspace, onAir.id) : null
+      if (!found) return
+      const variant = liveVariant(found.scene, live.capture(), useLookStore.getState())
+      setMemory(onAir.id, sameLiveState(variant, found.scene) ? null : variant)
+    }
+    /** Every switch of the live program goes through here, so the outgoing
+     *  scene is remembered before its state is overwritten. */
+    const putOnAir = (scene: SceneDocument, transient = false) => {
+      rememberOnAir(scene.id)
+      live.apply(scene.values)
+      applySceneLook(scene)
+      onAir = { id: scene.id, transient }
+    }
+    const recall = (scene: SceneDocument) => recallFrom(get().memory, scene)
+
     const addScene = async (scene: SceneDocument) => {
       const state = idle()
       const project = currentProject(state.workspace)
@@ -213,7 +262,7 @@ export function createSceneStore(
       status: 'loading', workspace: null, draft: null, dirty: false, busy: false,
       error: null, controlMode: 'live', previewing: false, past: [], future: [],
       deletedScene: null, pendingRecovery: null,
-      candidates: null, previewingCandidate: false,
+      candidates: null, previewingCandidate: false, memory: {},
 
       initialize: () => {
         if (get().status === 'ready') return Promise.resolve()
@@ -232,10 +281,15 @@ export function createSceneStore(
             // presets a newer build no longer ships.
             const workspace = parseWorkspace(withPresets(stored ? parseWorkspace(stored) : createWorkspace()))
             if (!stored) await queueSave(workspace)
+            // Memory is a convenience: unreadable storage only loses the tweaks.
+            const rawMemory = await repository.loadMemory?.().catch(() => null)
+            const known = new Set(workspace.projects.flatMap((p) => p.scenes.map((scene) => scene.id)))
+            const memory = parseMemory(rawMemory, (id) => known.has(id))
             const project = currentProject(workspace)
             const draft = sceneIn(project, workspace.selectedSceneId)
-            live.apply(sceneIn(project, project.activeSceneId).values)
-            applySceneLook(sceneIn(project, project.activeSceneId))
+            set({ memory })
+            onAir = null
+            putOnAir(recallFrom(memory, sceneIn(project, project.activeSceneId)))
             set({ status: 'ready', workspace, draft, pendingRecovery: workspace.recovery, dirty: false })
           } catch (error) {
             set({ status: 'error', error: message(error) })
@@ -261,8 +315,7 @@ export function createSceneStore(
         const project = state.workspace.projects.find((item) => item.id === id)
         if (!project) throw new Error('Project not found')
         const draft = sceneIn(project, project.activeSceneId)
-        live.apply(draft.values)
-        applySceneLook(draft)
+        putOnAir(recall(draft))
         clearGrouping()
         set({
           workspace: { ...state.workspace, activeProjectId: id, selectedSceneId: draft.id, recovery: null },
@@ -364,8 +417,7 @@ export function createSceneStore(
         const candidate = state.candidates?.[index]
         if (!candidate) throw new Error('Candidate not found')
         // Live full-size preview on the program output; the draft stays intact.
-        live.apply(candidate.scene.values)
-        applySceneLook(candidate.scene)
+        putOnAir(candidate.scene, true)
         set({ previewing: true, previewingCandidate: true })
         scheduleRecovery()
       }),
@@ -387,9 +439,7 @@ export function createSceneStore(
       revertCandidatePreview: () => withErrors(() => {
         const state = idle()
         const project = currentProject(state.workspace)
-        const active = sceneIn(project, project.activeSceneId)
-        live.apply(active.values)
-        applySceneLook(active)
+        putOnAir(recall(sceneIn(project, project.activeSceneId)))
         set({ previewing: false, previewingCandidate: false })
         scheduleRecovery()
       }),
@@ -439,13 +489,16 @@ export function createSceneStore(
             throw new Error('Presets are read-only — use "Duplicate saved" to edit your own copy')
           }
           const draftAtStart = state.draft
-          const saved = parseScene({ ...draftAtStart, name: draftAtStart.name.trim(), revision: sceneIn(project, draftAtStart.id).revision + 1 })
+          const before = sceneIn(project, draftAtStart.id)
+          const saved = parseScene({ ...draftAtStart, name: draftAtStart.name.trim(), revision: before.revision + 1 })
           const nextProject = { ...project, scenes: project.scenes.map((scene) => scene.id === saved.id ? saved : scene), updatedAt: new Date().toISOString() }
           const next = { ...replaceProject(state.workspace, nextProject), recovery: null }
           await persistChange(next, () => {
             const current = get().draft!
             const draft = current === draftAtStart ? saved : { ...current, revision: saved.revision }
             set({ workspace: next, draft, dirty: !sameScene(draft, saved) })
+            // A saved picture supersedes the tweaks remembered against the old one.
+            if (!sameLiveState(before, saved)) setMemory(saved.id, null)
           }, { allowDraftEditing: true })
         } catch (error) { fail(error) }
       },
@@ -530,10 +583,8 @@ export function createSceneStore(
       }),
       previewDraft: () => withErrors(() => {
         const state = idle()
-        live.apply(state.draft.values)
-        applySceneLook(state.draft)
+        putOnAir(state.draft)
         const project = currentProject(state.workspace)
-        void project
         set({ workspace: replaceProject(state.workspace, { ...project, activeSceneId: state.draft.id }), previewing: true })
         scheduleRecovery()
       }),
@@ -551,7 +602,7 @@ export function createSceneStore(
         const project = state.workspace.projects.find((item) => item.id === recovery.projectId)
         if (!project) throw new Error('Recovery project not found')
         const saved = sceneIn(project, recovery.scene.id)
-        if (state.workspace.activeProjectId !== project.id) { live.apply(sceneIn(project, project.activeSceneId).values); applySceneLook(sceneIn(project, project.activeSceneId)) }
+        if (state.workspace.activeProjectId !== project.id) putOnAir(recall(sceneIn(project, project.activeSceneId)))
         set({
           workspace: { ...state.workspace, activeProjectId: project.id, selectedSceneId: recovery.scene.id },
           draft: recovery.scene, dirty: !sameScene(recovery.scene, saved), pendingRecovery: null,
@@ -590,8 +641,7 @@ export function createSceneStore(
           }))
           await persistChange(next, () => {
             const draft = sceneIn(withNewId, withNewId.activeSceneId)
-            live.apply(draft.values)
-            applySceneLook(draft)
+            putOnAir(recall(draft))
             clearGrouping()
             set({ workspace: next, draft, dirty: false, past: [], future: [], deletedScene: null, previewing: false })
           })
@@ -607,8 +657,7 @@ export function createSceneStore(
           const next = parseWorkspace({ ...state.workspace, projects: [...state.workspace.projects, project], activeProjectId: project.id, selectedSceneId: project.activeSceneId, recovery: null })
           await persistChange(next, () => {
             const draft = sceneIn(project, project.activeSceneId)
-            live.apply(draft.values)
-            applySceneLook(draft)
+            putOnAir(recall(draft))
             clearGrouping()
             set({ workspace: next, draft, dirty: false, past: [], future: [], deletedScene: null, previewing: false })
           })
@@ -622,6 +671,16 @@ export function createSceneStore(
         if (!snapshot) return
         try { await queueSave(snapshot) } catch (error) { fail(error) }
       },
+      commitProgram: (scene) => putOnAir(scene),
+      recallScene: (scene) => recall(scene),
+      resetSceneMemory: (id) => withErrors(() => {
+        setMemory(id, null)
+        if (onAir?.id !== id || onAir.transient) return
+        const workspace = get().workspace
+        const found = workspace ? findScene(workspace, id) : null
+        if (found) putOnAir(found.scene)
+      }),
+      flushMemory: () => memoryWrites,
     }
   })
 }

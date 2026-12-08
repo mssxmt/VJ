@@ -171,7 +171,7 @@ export function SceneLibrary() {
                   }}
                 >
                   <span className="scene-name">{scene.name}</span>
-                  <small>{scene.favorite && 'Favorite · '}{!state.previewing && project.activeSceneId === scene.id ? 'Playing' : 'Saved'}{selected?.id === scene.id && state.dirty ? ' · Draft*' : ''}</small>
+                  <small>{scene.favorite && 'Favorite · '}{!state.previewing && project.activeSceneId === scene.id ? 'Playing' : 'Saved'}{Object.hasOwn(state.memory, scene.id) ? ' · Edited live' : ''}{selected?.id === scene.id && state.dirty ? ' · Draft*' : ''}</small>
                 </button>
                 <button disabled={unavailable} aria-label={`Play / Cut saved ${scene.name}`} title="Apply saved scene to Live; keep Draft edits" onClick={() => dispatch({ type: 'scene.launch', sceneId: scene.id }, 'ui')}>Cut</button>
               </li>
@@ -183,6 +183,11 @@ export function SceneLibrary() {
             <button disabled={unavailable} onClick={() => { if (confirmDiscard()) void state.createScene(true) }}>New from live</button>
             <button disabled={unavailable || !selected} onClick={() => { if (selected && confirmDiscard()) void state.duplicateScene(selected.id, true) }}>Duplicate saved</button>
             <button disabled={unavailable || !state.deletedScene} onClick={() => void state.restoreDeleted()}>Undo delete</button>
+            <button
+              disabled={!selected || !Object.hasOwn(state.memory, selected.id)}
+              title="The selected scene comes back with the tweaks it had when it left the program. Reset returns it to the saved version."
+              onClick={() => { if (selected) state.resetSceneMemory(selected.id) }}
+            >Reset edits</button>
           </div>
           {draft && (
             <details className="scene-editor">

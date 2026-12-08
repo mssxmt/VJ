@@ -24,6 +24,8 @@ export function SceneGrid() {
   // computed from the pre-save bank). Edits are ignored for that moment
   // instead of raising an error; pads stay enabled so keyboard focus holds.
   const busy = useSceneStore((s) => s.busy)
+  const memory = useSceneStore((s) => s.memory)
+  const resetSceneMemory = useSceneStore((s) => s.resetSceneMemory)
   const [edit, setEdit] = useState(false)
   const [dropSlot, setDropSlot] = useState<number | null>(null)
 
@@ -136,6 +138,7 @@ export function SceneGrid() {
           const entry = sceneId ? scenesById.get(sceneId) : undefined
           const scene = entry?.scene
           const foreign = entry && entry.project.id !== project.id ? entry.project.name : null
+          const edited = !!scene && Object.hasOwn(memory, scene.id)
           const where = foreign ? ` (from ${foreign})` : ''
           return (
             <div
@@ -166,6 +169,7 @@ export function SceneGrid() {
                 {scene && (
                   <small className="pad-meta">
                     {formatPattern(scene.values['machine.pattern'] ?? 0)}{foreign && <span title={foreign}> · ext</span>}
+                    {edited && <span className="pad-edited" title="Comes back with its live tweaks — ↺ in Assign mode or Reset edits in the library returns it to the saved version"> · MOD</span>}
                   </small>
                 )}
                 {scene && (
@@ -177,6 +181,14 @@ export function SceneGrid() {
                 )}
                 {slot < 9 && <small className="pad-key">{slot + 1}</small>}
               </button>
+              {edit && edited && (
+                <button
+                  className="pad-reset"
+                  aria-label={`Reset live tweaks of pad ${slot + 1} (${scene.name})`}
+                  title="Forget the live tweaks: back to the saved version"
+                  onClick={() => resetSceneMemory(scene.id)}
+                >↺</button>
+              )}
               {edit && scene && (
                 <button className="pad-clear" disabled={busy} aria-label={`Clear pad ${slot + 1} (${scene.name})`} title="Clear pad" onClick={() => assign(slot, null)}>×</button>
               )}

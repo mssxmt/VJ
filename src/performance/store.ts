@@ -11,8 +11,6 @@
 //   cancels the pending take (deck B stays loaded, hidden).
 import { create } from 'zustand'
 import { transport, type Quantize } from '../control/transport'
-import { applySceneLook } from '../scenes/look'
-import { applySceneValues } from '../control/store'
 import { currentProject, useSceneStore } from '../scenes/store'
 import type { SceneDocument } from '../scenes/types'
 
@@ -100,8 +98,8 @@ export const usePerformanceStore = create<PerformanceState>((set, get) => {
         sceneState.cutScene(scene.id)
       }
     }
-    applySceneValues(scene.values)
-    applySceneLook(scene)
+    // Through the scene store, so the outgoing scene is remembered first.
+    sceneState.commitProgram(scene)
     // A NEWER pending that arrived mid-transition starts loading now.
     const newer = pending && pending.token !== token ? pending : state.pending && state.pending.token !== token ? state.pending : null
     set({
