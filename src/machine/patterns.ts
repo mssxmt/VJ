@@ -7,17 +7,18 @@
 
 export type PatternId =
   | 'machine'
-  | 'actuator'
+  | 'satellite'
   | 'lattice'
   | 'shard'
   | 'gyro'
   | 'stack'
-  | 'spine'
+  | 'station'
   | 'voxel'
+  | 'accelerator'
 
 /** Index order is persisted in scenes (machine.pattern) — append only. */
 export const PATTERNS: readonly PatternId[] = [
-  'machine', 'actuator', 'lattice', 'shard', 'gyro', 'stack', 'spine', 'voxel',
+  'machine', 'satellite', 'lattice', 'shard', 'gyro', 'stack', 'station', 'voxel', 'accelerator',
 ]
 
 export const PATTERN_COUNT = PATTERNS.length
@@ -25,24 +26,26 @@ export const PATTERN_COUNT = PATTERNS.length
 /** HUD vocabulary: three-letter app-native codes. */
 export const PATTERN_CODE: Record<PatternId, string> = {
   machine: 'MCH',
-  actuator: 'ACT',
+  satellite: 'SAT',
   lattice: 'LAT',
   shard: 'SHD',
   gyro: 'GYR',
   stack: 'STK',
-  spine: 'SPN',
+  station: 'STN',
   voxel: 'VOX',
+  accelerator: 'ACC',
 }
 
 export const PATTERN_LABEL: Record<PatternId, string> = {
   machine: 'Machine',
-  actuator: 'Actuator',
+  satellite: 'Satellite',
   lattice: 'Lattice',
   shard: 'Shard',
   gyro: 'Gyro',
   stack: 'Stack',
-  spine: 'Spine',
+  station: 'Station',
   voxel: 'Voxel',
+  accelerator: 'Accelerator',
 }
 
 export function patternFromValue(value: number): PatternId {

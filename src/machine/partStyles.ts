@@ -7,20 +7,16 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { PartType } from './generate'
 import type { PatternId } from './patterns'
+import { lathe, sharpLathe, tube } from './geometryKit'
+import { set, spec, type PatternStyle } from './styleKit'
+import { ACCELERATOR_GEOMETRIES, ACCELERATOR_STYLE, type AcceleratorPartType } from './grammars/acceleratorParts'
+import { SATELLITE_GEOMETRIES, SATELLITE_STYLE, type SatellitePartType } from './grammars/satelliteParts'
+import { STATION_GEOMETRIES, STATION_STYLE, type StationPartType } from './grammars/stationParts'
+
+export type { MaterialSpec, PatternStyle } from './styleKit'
 
 export type RenderedPartType = Exclude<PartType, 'anchor'>
 
-const lathe = (pts: readonly [number, number][], segments: number) =>
-  new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), segments)
-
-const tube = (pts: readonly [number, number, number][], segments: number, radius: number) =>
-  new THREE.TubeGeometry(
-    new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z))),
-    segments,
-    radius,
-    12,
-    false,
-  )
 
 const VENT_GEO = (() => {
   const fins: THREE.BufferGeometry[] = []
@@ -75,12 +71,6 @@ const FLANGE_GEO = (() => {
   return mergeGeometries(parts)!
 })()
 
-/** Lathe with a crease at every profile corner. LatheGeometry averages the
- *  normals of the two segments meeting at a point, which rounds a smooth-
- *  shaded collar into a bulge; a zero-length segment between two copies of
- *  the corner gives each copy its own segment's normal. */
-const sharpLathe = (pts: readonly [number, number][], segments: number) =>
-  lathe(pts.flatMap((p, i) => (i === 0 || i === pts.length - 1 ? [p] : [p, p])), segments)
 
 /** Hydraulic barrel: unit height along Y, end collars and a rod gland. */
 const PISTON_GEO = sharpLathe(
@@ -116,7 +106,7 @@ const CLAW_GEO = (() => {
  *  spin axis is simply its local Y. */
 const HOOP_GEO = new THREE.TorusGeometry(1, 0.022, 8, 128).rotateX(Math.PI / 2)
 
-export const PART_GEOMETRIES: Record<RenderedPartType, THREE.BufferGeometry> = {
+const BASE_GEOMETRIES: Record<Exclude<RenderedPartType, SatellitePartType | StationPartType | AcceleratorPartType>, THREE.BufferGeometry> = {
   // machine
   core: new THREE.BoxGeometry(1, 1, 1),
   box: new THREE.BoxGeometry(1, 1, 1),
@@ -130,7 +120,7 @@ export const PART_GEOMETRIES: Record<RenderedPartType, THREE.BufferGeometry> = {
   cable: tube([[0, -0.4, 0], [0.35, -0.1, 0.15], [0.3, 0.35, -0.15], [-0.1, 0.45, 0.1], [-0.4, 0.2, 0]], 18, 0.045),
   vent: VENT_GEO,
   strut: new THREE.BoxGeometry(1, 1, 1),
-  // mechanical joints and drives (actuator arms, spine column)
+  // mechanical joints and drives
   housing: HOUSING_GEO,
   piston: PISTON_GEO,
   clevis: CLEVIS_GEO,
@@ -150,6 +140,23 @@ export const PART_GEOMETRIES: Record<RenderedPartType, THREE.BufferGeometry> = {
   voxel: new THREE.BoxGeometry(1, 1, 1),
 }
 
+/** Grammar vocabularies are declared in their own modules; a name clash
+ *  would silently swap one grammar's part for another's, so fail loudly. */
+function mergeVocabularies(...vocabularies: Record<string, THREE.BufferGeometry>[]): Record<string, THREE.BufferGeometry> {
+  const out: Record<string, THREE.BufferGeometry> = {}
+  for (const vocabulary of vocabularies) {
+    for (const [type, geometry] of Object.entries(vocabulary)) {
+      if (Object.hasOwn(out, type)) throw new Error(`Part type "${type}" is declared twice`)
+      out[type] = geometry
+    }
+  }
+  return out
+}
+
+export const PART_GEOMETRIES = mergeVocabularies(
+  BASE_GEOMETRIES, SATELLITE_GEOMETRIES, STATION_GEOMETRIES, ACCELERATOR_GEOMETRIES,
+) as Record<RenderedPartType, THREE.BufferGeometry>
+
 // Lazy per-type edge geometries, shared by both decks (read-only).
 const EDGE_GEOS = new Map<RenderedPartType, THREE.EdgesGeometry>()
 export function edgesFor(type: RenderedPartType): THREE.EdgesGeometry {
@@ -161,50 +168,14 @@ export function edgesFor(type: RenderedPartType): THREE.EdgesGeometry {
   return g
 }
 
-export interface MaterialSpec {
-  tone: 'main' | 'accent'
-  /** Lerp of the palette tone toward white (polished mercury reads bright). */
-  lighten: number
-  roughness: number
-  flatShading: boolean
-  envMapIntensity: number
-  /** Engraved panel-line albedo from the shared atlas (panelTexture.ts). */
-  panels: boolean
-}
-
-export interface PatternStyle {
-  /** How symmetry copies are laid out: 'radial' turns copies about the
-   *  object's own axis (they interpenetrate into one denser body); 'ring'
-   *  stands them around a circle (tall/columnar grammars would otherwise
-   *  just overlap along the axis). */
-  copyMode: 'radial' | 'ring'
-  wireTypes: ReadonlySet<PartType>
-  /** Wire overlays go on the N largest wire-type parts. */
-  wireCount: number
-  /** HUD brackets favour these silhouettes. */
-  trackPreferred: ReadonlySet<PartType>
-  /** Scatter distance multiplier. Ordered grammars breathe instead of
-   *  exploding: at full reactivity a stack thrown 2 units sideways is a pile
-   *  of tiles, not a totem. */
-  scatter: number
-  material(type: PartType): MaterialSpec
-}
-
-const spec = (
-  tone: MaterialSpec['tone'],
-  roughness: number,
-  flatShading: boolean,
-  panels: boolean,
-  envMapIntensity = 1,
-  lighten = 0,
-): MaterialSpec => ({ tone, roughness, flatShading, panels, envMapIntensity, lighten })
-
-const set = (...types: PartType[]) => new Set<PartType>(types)
 
 const MACHINE_SMOOTH = set('ring', 'cable', 'bolt')
 const MACHINE_ACCENT = set('pipe', 'ring', 'greeble', 'antenna', 'spike', 'bolt', 'cable')
 
 export const PATTERN_STYLES: Record<PatternId, PatternStyle> = {
+  satellite: SATELLITE_STYLE,
+  station: STATION_STYLE,
+  accelerator: ACCELERATOR_STYLE,
   machine: {
     scatter: 1,
     copyMode: 'radial',
@@ -212,20 +183,6 @@ export const PATTERN_STYLES: Record<PatternId, PatternStyle> = {
     wireCount: 8,
     trackPreferred: set('antenna', 'ring', 'spike'),
     material: (t) => spec(MACHINE_ACCENT.has(t) ? 'accent' : 'main', MACHINE_ACCENT.has(t) ? 0.32 : 0.2, !MACHINE_SMOOTH.has(t), true),
-  },
-  actuator: {
-    scatter: 0.8,
-    copyMode: 'radial',
-    wireTypes: set('housing', 'piston', 'clevis'),
-    wireCount: 8,
-    trackPreferred: set('claw', 'clevis', 'spike'),
-    material: (t) =>
-      // Rods are the polished sliding surface — bright, smooth chrome.
-      t === 'rod' ? spec('main', 0.08, false, false, 1.1, 0.35)
-        : t === 'piston' ? spec('main', 0.2, false, true)
-          : t === 'housing' || t === 'greeble' ? spec('main', 0.2, true, true)
-            : t === 'bolt' ? spec('accent', 0.3, false, false)
-              : spec('accent', 0.28, true, t === 'flange'),
   },
   lattice: {
     scatter: 0.55,
@@ -273,21 +230,6 @@ export const PATTERN_STYLES: Record<PatternId, PatternStyle> = {
           // Big flat slice faces mirror the whole env at grazing angles and
           // read as grey plastic; the darker tone keeps them dark chrome.
           : spec('accent', 0.26, true, true, 0.8),
-  },
-  spine: {
-    scatter: 0.6,
-    copyMode: 'ring',
-    wireTypes: set('gear', 'flange', 'clevis'),
-    wireCount: 10,
-    trackPreferred: set('gear', 'clevis'),
-    material: (t) =>
-      t === 'rod' ? spec('main', 0.08, false, false, 1.1, 0.35)
-        : t === 'gear' ? spec('main', 0.16, true, false)
-          : t === 'flange' || t === 'fin' ? spec('main', 0.2, true, true)
-            // Barrels in the dark accent vanished against the background and
-            // left their bright rods floating free of the discs.
-            : t === 'piston' ? spec('main', 0.2, false, true)
-              : spec('accent', 0.28, true, false),
   },
   voxel: {
     scatter: 0.5,

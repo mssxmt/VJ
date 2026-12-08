@@ -54,7 +54,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: 'neon-architecture', name: 'Neon Architecture',
     palette: { main: '#2a1038', accent: '#120520', emission: '#ff4fd8' },
     lighting: { ...baseLighting, keyColor: '#ff4fd8', keyIntensity: 3.8, fillIntensity: 1.4 },
-    backgroundKind: 3, backgroundColors: ['#06000a', '#1d0733'], seed: 3310, pattern: 2, partCount: 100, symmetry: 1, camera: 3, cameraHeight: 0,
+    backgroundKind: 3, backgroundColors: ['#06000a', '#1d0733'], seed: 3310, pattern: 8, partCount: 100, symmetry: 1, camera: 3, cameraHeight: 0,
     layer: { kind: 'spectrum', params: { bars: 48, layout: 0, radius: 5.5, height: 2.2, width: 0.08, spin: 0.12 }, material: 'emissive', position: [0, 0, 0], scale: [1, 1, 1] },
   },
   {

@@ -1,6 +1,9 @@
 import { createRng, pick, range } from '../lib/random'
 import { BAND_COUNT } from '../audio/bands'
 import type { PatternId } from './patterns'
+import type { AcceleratorPartType } from './grammars/acceleratorParts'
+import type { SatellitePartType } from './grammars/satelliteParts'
+import type { StationPartType } from './grammars/stationParts'
 
 export type PartType =
   | 'core'
@@ -15,7 +18,7 @@ export type PartType =
   | 'cable'
   | 'vent'
   | 'strut'
-  // mechanical joints and drives — actuator arms and the spine column
+  // mechanical joints and drives
   | 'housing'
   | 'piston'
   | 'clevis'
@@ -33,6 +36,10 @@ export type PartType =
   | 'plate'
   | 'hexplate'
   | 'voxel'
+  // vocabularies of the grammars in ./grammars (declared beside them)
+  | SatellitePartType
+  | StationPartType
+  | AcceleratorPartType
 
 /** Live switch between the rendered object patterns (machine.pattern). */
 export type Pattern = PatternId
@@ -77,8 +84,8 @@ export interface MachinePart {
   /** Never scatters (structural spine / hub parts of a grammar). */
   anchored?: boolean
   /** Parts sharing a cohort scatter as one rigid block (same timing, speed
-   *  and escape): a lattice octant, a stack slice with its studs, an actuator
-   *  arm, a spine disc with its struts. Without it every part flies on its own clock and a
+   *  and escape): a lattice octant, a stack slice with its studs, a folding
+   *  solar wing. Without it every part flies on its own clock and a
    *  precise structure dissolves into confetti. */
   cohort?: number
   /** Parts sharing a poseLink switch convulsion poses together (and must have

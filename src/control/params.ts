@@ -34,7 +34,7 @@ export const MAX_TRACKED = 8
 const definitions: readonly Omit<ParamDef, 'scope' | 'kind' | 'structural' | 'modulatable' | 'randomizable'>[] = [
   // machine
   { id: 'machine.visible', label: 'Object On', group: 'machine', min: 0, max: 1, default: 1, toggle: true },
-  // Index into machine/patterns.ts PATTERNS (machine, actuator, lattice, ...).
+  // Index into machine/patterns.ts PATTERNS (machine, satellite, lattice, ...).
   { id: 'machine.pattern', label: 'Pattern', group: 'machine', min: 0, max: PATTERNS.length - 1, default: 0, step: 1, choices: PATTERNS.map((p) => PATTERN_LABEL[p]) },
   { id: 'machine.seed', label: 'Seed', group: 'machine', min: 0, max: 9999, default: 1, step: 1 },
   { id: 'machine.complexity', label: 'Complexity', group: 'machine', min: 0, max: 1, default: 0.6 },
