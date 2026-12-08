@@ -15,6 +15,7 @@ import {
   VALVE_BODY_LENGTH, VALVE_BODY_RADIUS, layoutConduits, pointOnPath, straightReach,
   type ConduitLayout, type CylinderPlacement,
 } from './conduitRoute'
+import { advancePulse, freePulse, isFree, launchPulse, type Pulse } from './conduitPulse'
 import type { LayerVisualProps } from './types'
 
 const DEFAULTS: Record<string, number> = Object.fromEntries(
@@ -73,17 +74,6 @@ function writeCylinders(mesh: THREE.InstancedMesh, pieces: CylinderPlacement[], 
   }
 }
 
-interface Pulse {
-  pipe: number
-  /** Distance travelled along the pipe; NaN = free slot. Integrated per
-   *  frame rather than derived from launch time × current rate: with the
-   *  latter, lowering Flow pulled finished pulses back onto their routes. */
-  s: number
-  /** Seconds before it starts moving (the launch ripple across runs). */
-  wait: number
-  level: number
-}
-
 export function Conduits({ seed, params, palette, material: preset, reactivity }: LayerVisualProps) {
   const runs = Math.round(params.runs ?? DEFAULTS.runs)
   const length = Math.round(params.length ?? DEFAULTS.length)
@@ -115,7 +105,10 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
   const glow = useMemo(() => new THREE.MeshBasicMaterial({
     color: emission, toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }), [emission])
-  useEffect(() => () => { surface.dispose(); glow.dispose() }, [surface, glow])
+  // Separate effects: one shared effect disposed the glow still on screen
+  // whenever only the surface changed, forcing a recompile next frame.
+  useEffect(() => () => surface.dispose(), [surface])
+  useEffect(() => () => glow.dispose(), [glow])
 
   const pipeRef = useRef<THREE.InstancedMesh>(null!)
   const elbowRefs = useRef<(THREE.InstancedMesh | null)[]>([])
@@ -135,9 +128,7 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
   const valveCount = Math.max(1, layout.valves.length)
 
   const motion = useMemo(() => ({
-    pulses: Array.from({ length: layout.pipes.length * PULSES_PER_PIPE }, (_, i): Pulse => ({
-      pipe: Math.floor(i / PULSES_PER_PIPE), s: Number.NaN, wait: 0, level: 0,
-    })),
+    pulses: Array.from({ length: layout.pipes.length * PULSES_PER_PIPE }, (_, i): Pulse => freePulse(Math.floor(i / PULSES_PER_PIPE))),
     lastOnset: audioFrame.onsetId,
     lastLaunch: -Infinity,
     angle: 0,
@@ -177,8 +168,14 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
     if (valves.instanceColor) valves.instanceColor.needsUpdate = true
     const sleeves = pulseRef.current
     _m.makeScale(0, 0, 0)
-    for (let i = 0; i < pulseCount; i++) sleeves.setMatrixAt(i, _m)
+    for (let i = 0; i < pulseCount; i++) {
+      sleeves.setMatrixAt(i, _m)
+      // Created here, not by the first pulse: a colour attribute appearing
+      // mid-show switches the shader program on that frame.
+      sleeves.setColorAt(i, WHITE)
+    }
     sleeves.instanceMatrix.needsUpdate = true
+    if (sleeves.instanceColor) sleeves.instanceColor.needsUpdate = true
   }, [layout, elbowGroups, motion, bodies, pipeCount, valveCount, pulseCount])
 
   useDeckFrame((state, delta) => {
@@ -213,11 +210,9 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
         const path = layout.pipes[pipe]
         for (let k = 0; k < PULSES_PER_PIPE; k++) {
           const slot = motion.pulses[pipe * PULSES_PER_PIPE + k]
-          if (!Number.isNaN(slot.s)) continue
+          if (!isFree(slot)) continue
           // Runs launch in a short ripple, not all on one frame.
-          slot.s = 0
-          slot.wait = path.run * 0.04
-          slot.level = level
+          launchPulse(slot, path.run * 0.04, level)
           break
         }
       }
@@ -228,10 +223,7 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
     for (let i = 0; i < motion.pulses.length; i++) {
       const p = motion.pulses[i]
       const path = layout.pipes[p.pipe]
-      if (p.wait > 0) p.wait -= dt
-      else if (!Number.isNaN(p.s)) p.s += rate * dt
-      if (p.s > path.length) p.s = Number.NaN
-      if (Number.isNaN(p.s) || p.wait > 0 || gain <= 0) {
+      if (!advancePulse(p, dt, rate, path.length) || gain <= 0) {
         sleeves.setMatrixAt(i, _m.makeScale(0, 0, 0))
         continue
       }
