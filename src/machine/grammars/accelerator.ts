@@ -77,6 +77,8 @@ export const ENDCAP_OPEN = [0, 0.14, 0.3] as const
 /** Tracker, interaction-region pipe, 8 barrel sectors and the straight
  *  beyond; the 4 endcap halves close it when the budget allows. */
 const BARREL_COST = 11
+/** Fewest dipoles a ring carries next to its detector. */
+const MIN_RING = 4
 const ENDCAP_COST = 4
 /** Joint flange, 2 cavities, 2 klystrons, the joint's straight. */
 const RF_COST = 6
@@ -172,13 +174,19 @@ export function generateAccelerator(config: MachineConfig): MachinePart {
   const boosterTilt = pick(look, [-2, -1, 1, 2]) * (Math.PI / 12)
 
   // --- Plan: budget in priority order ----------------------------------------
-  // The ring stands on its stands before anything else is added: without
-  // them its retract has no rail bed and its lift no jacks.
-  const dipoleCount = Math.min(left, 14, Math.max(3, Math.round(4 + R * 0.085)))
+  // The detector is the ring's identity, so from an Outro's budget up it is
+  // reserved before the dipoles are counted, and it outranks the stands:
+  // at 25 parts both no longer fit, and a ring without its detector read as
+  // a different machine. The jacks ride the stands, so a stand-less ring
+  // shows no hanging rods; past that budget the whole ring stands.
+  const wantsIP = R >= BARREL_COST + 2 + 2 * MIN_RING
+  const dipoleCount = Math.min(
+    left, 14, Math.max(3, Math.round(4 + R * 0.085)), wantsIP ? Math.floor((R - BARREL_COST - 2) / 2) : Infinity,
+  )
   take(dipoleCount)
   const piped = take(dipoleCount)
+  const ip = wantsIP && piped && take(BARREL_COST)
   const stands = piped && take(dipoleCount)
-  const ip = R >= 28 && stands && left >= BARREL_COST + 2 && take(BARREL_COST)
   const bunchCount = Math.min(left, left >= 30 ? 6 : left >= 12 ? 4 : 2)
   take(bunchCount)
   const endcaps = ip && take(ENDCAP_COST)

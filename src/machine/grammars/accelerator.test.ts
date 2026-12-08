@@ -71,6 +71,12 @@ describe('accelerator grammar', () => {
       const intro = generatePattern({ ...base, seed, partCount: 35 }).children
       expect(intro.filter(isMainDipole).length).toBeGreaterThanOrEqual(6)
       expect(intro.filter((p) => p.type === 'accSector').length).toBe(8)
+      // The detector is the ring's identity: even the Outro keeps it.
+      const outro = generatePattern({ ...base, seed, partCount: 25 }).children
+      expect(outro.filter((p) => p.type === 'accTracker')).toHaveLength(1)
+      expect(outro.filter((p) => p.type === 'accSector')).toHaveLength(8)
+      expect(outro.filter(isMainDipole).length).toBeGreaterThanOrEqual(4)
+      expect(outro.filter((p) => p.type === 'accBunch').length).toBeGreaterThanOrEqual(2)
     }
   })
 
@@ -136,7 +142,7 @@ describe('accelerator grammar', () => {
   it('opens the detector as one assembly, every piece moving straight out of the others', () => {
     each((parts, _seed, partCount) => {
       const tracker = parts.find((p) => p.type === 'accTracker')
-      if (partCount >= 35) expect(tracker).toBeDefined()
+      if (partCount >= 25) expect(tracker).toBeDefined()
       if (!tracker) return
       const centre = vec(tracker.position)
       const beam = localAxis(tracker.rotation, Y)
@@ -311,7 +317,11 @@ describe('accelerator grammar', () => {
         const n = ringNormal(parts)!
         const stands = parts.filter((p) => p.type === 'accStand')
         const dipoles = parts.filter(isMainDipole)
-        expect(stands).toHaveLength(dipoles.length)
+        // The Outro spends the stands' budget on the detector; every other
+        // role stands the whole ring. Never a ring half on stands.
+        if (partCount >= 35) expect(stands).toHaveLength(dipoles.length)
+        else expect([0, dipoles.length]).toContain(stands.length)
+        if (stands.length === 0) continue
         for (const d of dipoles) {
           const home = vec(d.position)
           const s = stands.reduce((a, b) => (vec(a.position).distanceTo(home) < vec(b.position).distanceTo(home) ? a : b))
