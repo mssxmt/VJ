@@ -237,6 +237,26 @@ describe('station grammar', () => {
     })
   })
 
+  it('keeps its character across the budgets of one world: a larger role grows the build-out, never a different station', () => {
+    for (const seed of SEEDS) {
+      const parts = (partCount: number) => generatePattern({ ...base, seed, partCount }).children
+      const ofType = (list: MachinePart[], type: string) => list.filter((p) => p.type === type)
+      const small = parts(40)
+      for (const partCount of [72, 86, 115]) {
+        const large = parts(partCount)
+        const wings = ofType(large, 'stnWing')
+        expect(wings.length).toBe(ofType(small, 'stnWing').length)
+        ofType(small, 'stnWing').forEach((w, i) => {
+          expect(wings[i].scale).toEqual(w.scale)
+          // A larger budget may add a feathering step, never change one.
+          w.poses!.forEach((pose, k) => expect(wings[i].poses![k].rotation).toEqual(pose.rotation))
+        })
+        const panel = ofType(small, 'stnRadiator')[0]
+        expect(ofType(large, 'stnRadiator')[0].scale).toEqual(panel.scale)
+      }
+    }
+  })
+
   it('stays within the framing envelope in every pose', () => {
     each((parts) => {
       for (const p of parts) for (const pose of posesOf(p)) expect(vec(pose.position).length()).toBeLessThan(3.3)

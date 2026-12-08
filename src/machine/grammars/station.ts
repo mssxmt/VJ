@@ -11,7 +11,7 @@
 // Station frame (before the tilt): truss along X through the origin, top
 // face +Y, front face +Z; the module stack hangs below (-Y).
 import * as THREE from 'three'
-import { pick, range } from '../../lib/random'
+import { createRng, pick, range } from '../../lib/random'
 import type { MachineConfig, MachinePart, PartType } from '../generate'
 import { Grammar, aimY, basis, clampBand, pickDistinct, type PartSpec, type Placement, type Vec3 } from '../grammarKit'
 
@@ -79,6 +79,28 @@ export function generateStation(config: MachineConfig): MachinePart {
     .copy(turn(Y, Math.PI / 2 + pick(rng, [-2, -1, 0, 1, 2]) * (Math.PI / 12)))
     .multiply(turn(Z, pick(rng, [-1, 0, 0, 1]) * (Math.PI / 12)))
     .multiply(turn(X, pick(rng, [-1, 0, 1]) * (Math.PI / 12)))
+
+  // The station's character comes from a stream of its own, drawn in fixed
+  // counts before anything the budget sizes: g.add() and the budget-sized
+  // picks below consume the shared stream, so drawn there the wings, skins
+  // and radiators changed between the roles (budgets) of one world.
+  const look = createRng(Math.floor(rng() * 0x100000000))
+  const shuffled = <T,>(pool: readonly T[]) => pickDistinct(look, pool, pool.length)
+  /** 30° step indices for a joint's poses: pose 0 first, then distinct
+   *  others, none a half turn from another (a flat panel would look unmoved). */
+  const turns = () => [0, ...shuffled([1, 2, 3, 4, 5])]
+  const wingLen = range(look, 1.05, 1.35)
+  const ends = [0, 1].map(() => ({ band: pick(look, [5, 6]), k0: Math.floor(look() * 6), turns: turns() }))
+  const skins = Array.from({ length: 6 }, (_, m) => look() < (m === 0 ? 0.7 : 0.42))
+  const moduleLens = Array.from({ length: 6 }, () => pick(look, [0.55, 0.7, 0.85]))
+  const panelH = range(look, 0.3, 0.38)
+  const radLooks = Array.from({ length: 3 }, () => ({
+    yaw0: Math.floor(look() * 6) * STEP,
+    fan: pick(look, [0, 1, -1, 2, -2]) * STEP,
+    turns: turns(),
+  }))
+  const dishAims = shuffled([-2, -1, 0, 1, 2].flatMap((az) => [-1, 0, 1, 2].map((el) => [az * STEP, el * STEP] as const)))
+  const armSeed = Math.floor(look() * 0x100000000)
 
   // --- Plan: budget in priority order ---------------------------------------
   let nb = Math.round(3 + R * 0.07)
@@ -149,7 +171,7 @@ export function generateStation(config: MachineConfig): MachinePart {
     for (let i = 0; i < wanted; i++) {
       if (i > 0 && !take(1)) break
       const k = Math.min(3, Math.floor(pool.length / (wanted - i)))
-      let len = pick(rng, [0.55, 0.7, 0.85])
+      let len = moduleLens[i]
       let mine = pool.filter((p) => fits(p, len))
       if (mine.length < Math.max(2, k)) {
         len = 0.5
@@ -230,13 +252,11 @@ export function generateStation(config: MachineConfig): MachinePart {
   }
   const fixed = (type: PartType, scale: Vec3, at: Placement, b: number) =>
     emit([{ type, scale, at: [at] }], { band: b, anchored: true })
-  /** 30° step indices for a joint's poses: pose 0 plus distinct others,
-   *  none a half turn from another (a flat panel would look unmoved). */
-  const steps = (n: number) => [0, ...pickDistinct(rng, [1, 2, 3, 4, 5], n - 1)]
+  const poseCount = R >= 60 ? 4 : 3
 
   // Truss: open and enclosed bays, mirrored about the centre.
   const enclosed = Array.from({ length: Math.ceil(nb / 2) }, (_, m) =>
-    m === (nb - 1) / 2 ? true : rng() < (m === 0 ? 0.7 : 0.42),
+    m === (nb - 1) / 2 ? true : skins[m],
   )
   bayX.forEach((x, i) =>
     fixed(enclosed[Math.min(i, nb - 1 - i)] ? 'stnSegment' : 'stnTruss', [L, 2 * HS, 2 * HS], place(v(x, 0, 0)), band(x)),
@@ -247,18 +267,17 @@ export function generateStation(config: MachineConfig): MachinePart {
   // Solar wings: one alpha joint (a single slow spin about the truss axis)
   // per end; each end's wing pair feathers about its masts.
   const spin = { axis: X.clone(), rate: 0.22, group: 0 }
-  const wingLen = range(rng, 1.05, 1.35)
-  for (const s of [-1, 1]) {
+  for (const [e, s] of [-1, 1].entries()) {
     const cohort = cohorts++
-    const b = pick(rng, [5, 6])
+    const b = ends[e].band
     if (drums) {
       emit([{ type: 'stnJoint', scale: [0.4, 0.4, 0.4], at: [place(v(s * H, 0, 0), aimY(X.clone().multiplyScalar(s)))] }], {
         band: b, escape: v(s, 0, 0), spin, cohort,
       })
     }
     const masts = wings === 4 ? [Y, Y.clone().negate()] : wings === 2 ? [Y.clone().multiplyScalar(-s)] : []
-    const k0 = Math.floor(rng() * 6)
-    const ks = steps(R >= 60 ? 4 : 3)
+    const { k0 } = ends[e]
+    const ks = ends[e].turns.slice(0, poseCount)
     const pieces = masts.map((m) => {
       const base = m.y > 0 ? new THREE.Quaternion() : turn(X, Math.PI)
       return {
@@ -295,11 +314,9 @@ export function generateStation(config: MachineConfig): MachinePart {
 
   // Radiators: a joint flange with a stack of panels, optionally fanned.
   const panelW = 0.5
-  const panelH = range(rng, 0.3, 0.38)
-  for (const r of radiators) {
-    const yaw0 = Math.floor(rng() * 6) * STEP
-    const fan = pick(rng, [0, 1, -1, 2, -2]) * STEP
-    const frames = steps(R >= 60 ? 4 : 3).map((k) => place(v(r.x, HS + 0.024, 0), turn(Y, yaw0 + k * STEP)))
+  for (const [i, r] of radiators.entries()) {
+    const { yaw0, fan } = radLooks[i]
+    const frames = radLooks[i].turns.slice(0, poseCount).map((k) => place(v(r.x, HS + 0.024, 0), turn(Y, yaw0 + k * STEP)))
     const pieces = [carried('flange', [0.26, 0.4, 0.26], place(v(0, 0, 0)), frames)]
     for (let j = 0; j < r.panels; j++) {
       pieces.push(carried('stnRadiator', [panelW, panelH, panelW], place(v(0, 0.06 + panelH / 2 + j * (panelH + 0.03), 0), turn(Y, j * fan)), frames))
@@ -341,7 +358,7 @@ export function generateStation(config: MachineConfig): MachinePart {
         if (at.slice(1).every((p) => p.position.y >= HS + 0.14) && tip.y >= HS + 0.1) configs.push([t1, t2])
       }
     }
-    const chosen = pickDistinct(rng, configs, armSites.length)
+    const chosen = pickDistinct(createRng(armSeed), configs, configs.length).slice(0, armSites.length)
     const poses = armSites.map((x, i) => pose(x, ...chosen[i % chosen.length]))
     const types: PartType[] = ['stnCarriage', 'clevis', 'piston', 'clevis', 'rod', 'clevis', 'claw']
     const scales: Vec3[] = [[0.3, hc, 2 * HS], [cs, cs, cs], [0.12, l1, 0.12], [cs, cs, cs], [0.08, l2, 0.08], [cs * 0.8, cs * 0.8, cs * 0.8], [0.2, 0.2, 0.2]]
@@ -357,11 +374,7 @@ export function generateStation(config: MachineConfig): MachinePart {
 
   if (dish) {
     fixed('pipe', [0.05, 0.2, 0.05], place(v(dishX, 0, -(HS + 0.1)), aimY(Z.clone().negate())), 5)
-    const aims = pickDistinct(
-      rng,
-      [-2, -1, 0, 1, 2].flatMap((az) => [-1, 0, 1, 2].map((el) => [az * STEP, el * STEP] as const)),
-      R >= 60 ? 4 : 3,
-    ).map(([az, el]) => aimY(v(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el))))
+    const aims = dishAims.slice(0, poseCount).map(([az, el]) => aimY(v(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el))))
     emit([{ type: 'stnDish', scale: [0.36, 0.36, 0.36], at: aims.map((q) => place(v(dishX, 0, -(HS + 0.26)), q)) }], {
       band: 5, escape: Z.clone().negate(),
     })
