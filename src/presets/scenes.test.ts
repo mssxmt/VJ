@@ -55,6 +55,14 @@ describe('preset scenes', () => {
     expect(new Set(WORLDS.map((w) => w.camera))).toEqual(new Set(CAMERA_MODES.map((_, i) => i)))
   })
 
+  it('gives every world layer exactly the params its family exposes', () => {
+    for (const world of WORLDS) {
+      if (!world.layer) continue
+      const exposed = SECONDARY_LAYER_KINDS[world.layer.kind].params.map((p) => p.id)
+      expect(Object.keys(world.layer.params).sort()).toEqual([...exposed].sort())
+    }
+  })
+
   it('no two worlds share the same pattern + layer + camera combination', () => {
     const combos = WORLDS.map((w) => `${w.pattern}|${w.layer?.kind ?? '-'}|${w.camera}`)
     expect(new Set(combos).size).toBe(WORLDS.length)

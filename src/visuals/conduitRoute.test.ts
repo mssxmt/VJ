@@ -1,22 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import {
-  BUNDLE_GAP, VALVE_BODY_LENGTH, VALVE_BODY_RADIUS, layoutConduits, pointOnPath, straightReach,
+  layoutConduits, pointOnPath, straightReach,
   type ConduitLayout, type ConduitParams,
 } from './conduitRoute'
 
-const base: ConduitParams = { runs: 6, length: 6, bundle: 3, bore: 0.08, spread: 10, valves: 0.5 }
+const base: ConduitParams = { runs: 6, length: 6, bundle: 3, bore: 0.08, spread: 10 }
 const SEEDS = [1, 42, 777, 2244, 5150, 9998]
 /** Every bundle width at the extremes of bore and spread. */
 const VARIANTS: ConduitParams[] = [1, 2, 3, 4].flatMap((bundle) =>
-  [{ spread: 4, bore: 0.16 }, { spread: 16, bore: 0.02 }, { spread: 10, bore: 0.08 }].map((v) => ({ ...base, ...v, bundle, valves: 1 })),
+  [{ spread: 4, bore: 0.16 }, { spread: 16, bore: 0.02 }, { spread: 10, bore: 0.08 }].map((v) => ({ ...base, ...v, bundle })),
 )
-
-function distanceToSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number {
-  const ab = b.clone().sub(a)
-  const t = Math.min(1, Math.max(0, p.clone().sub(a).dot(ab) / ab.lengthSq()))
-  return p.distanceTo(a.clone().addScaledVector(ab, t))
-}
 
 function samples(layout: ConduitLayout, step: number): { pipe: number; p: THREE.Vector3 }[] {
   const out: { pipe: number; p: THREE.Vector3 }[] = []
@@ -127,82 +121,8 @@ describe('conduit routing', () => {
     }
   })
 
-  it('routes at least the requested runs when the volume has room, and more valves for a higher valve setting', () => {
-    const few = layoutConduits(3, { ...base, valves: 0.1 })
-    const many = layoutConduits(3, { ...base, valves: 1 })
-    expect(new Set(few.pipes.map((p) => p.run)).size).toBe(base.runs)
-    expect(many.valves.length).toBeGreaterThan(few.valves.length)
-  })
-
-  it('seats every valve body on a straight leg clear of its flanges, its wheel axis across the pipe', () => {
-    for (const params of VARIANTS) {
-      for (const seed of SEEDS) {
-        const layout = layoutConduits(seed, params)
-        const half = (VALVE_BODY_LENGTH / 2) * layout.bore
-        for (const valve of layout.valves) {
-          const pipe = layout.pipes[valve.pipe]
-          const line = pipe.segments[valve.segment]
-          expect(line.kind).toBe('line')
-          if (line.kind !== 'line') continue
-          const along = valve.position.clone().sub(line.from)
-          expect(along.clone().cross(line.dir).length()).toBeLessThan(1e-6)
-          // Flanges take the last FLANGE_THICKNESS (0.55) bores of each end.
-          expect(along.dot(line.dir) - half).toBeGreaterThan(0.55 * layout.bore)
-          expect(along.dot(line.dir) + half).toBeLessThan(line.length - 0.55 * layout.bore)
-          expect(Math.abs(valve.axis.dot(line.dir))).toBeLessThan(1e-9)
-        }
-      }
-    }
-  })
-
-  it('never lets a valve body touch another pipe or another valve body, at any bundle width', () => {
-    for (const params of VARIANTS) {
-      for (const seed of SEEDS) {
-        const layout = layoutConduits(seed, params)
-        const r = VALVE_BODY_RADIUS * layout.bore
-        const axisOf = (v: (typeof layout.valves)[number]) => {
-          const line = layout.pipes[v.pipe].segments[v.segment]
-          const dir = line.kind === 'line' ? line.dir : new THREE.Vector3()
-          const half = (VALVE_BODY_LENGTH / 2) * layout.bore
-          return { dir, a: v.position.clone().addScaledVector(dir, -half), b: v.position.clone().addScaledVector(dir, half) }
-        }
-        // Only the rack's own pipes pass within reach: runs claim separate
-        // cells, and the pipes of a rack share one segment layout, so the
-        // valve's leg and the elbows either side of it cover every neighbour.
-        const p = new THREE.Vector3()
-        const t = new THREE.Vector3()
-        let nearest = Infinity
-        for (const valve of layout.valves) {
-          const { a, b } = axisOf(valve)
-          const own = layout.pipes[valve.pipe]
-          layout.pipes.forEach((pipe, index) => {
-            if (index === valve.pipe || pipe.run !== own.run) return
-            const before = pipe.segments.slice(0, Math.max(0, valve.segment - 1)).reduce((sum, seg) => sum + seg.length, 0)
-            const span = pipe.segments.slice(Math.max(0, valve.segment - 1), valve.segment + 2).reduce((sum, seg) => sum + seg.length, 0)
-            for (let s = before; s <= before + span; s += layout.bore / 2) {
-              pointOnPath(pipe, s, p, t)
-              nearest = Math.min(nearest, distanceToSegment(p, a, b))
-            }
-          })
-        }
-        expect(nearest).toBeGreaterThan(r + layout.bore)
-        // Parallel bodies only overlap where their spans along the leg overlap.
-        let overlaps = 0
-        layout.valves.forEach((v, i) => layout.valves.slice(i + 1).forEach((w) => {
-          const A = axisOf(v)
-          if (Math.abs(A.dir.dot(axisOf(w).dir)) < 0.99) return
-          const offset = w.position.clone().sub(v.position)
-          const gapAlong = Math.abs(offset.dot(A.dir)) - VALVE_BODY_LENGTH * layout.bore
-          const across = offset.clone().addScaledVector(A.dir, -offset.dot(A.dir)).length()
-          if (gapAlong <= 0 && across <= 2 * r) overlaps++
-        }))
-        expect(overlaps).toBe(0)
-      }
-    }
-  })
-
-  it('keeps the rack spacing wide enough for a valve body beside a neighbouring pipe', () => {
-    expect(BUNDLE_GAP).toBeGreaterThan(VALVE_BODY_RADIUS + 1)
+  it('routes at least the requested runs when the volume has room', () => {
+    expect(new Set(layoutConduits(3, base).pipes.map((p) => p.run)).size).toBe(base.runs)
   })
 
   it('reports how far a point can reach along its straight without entering an elbow or leaving the pipe', () => {

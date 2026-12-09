@@ -1,18 +1,17 @@
 // Plant piping — bundles of rigid pipes routed around the layer origin
-// (conduitRoute.ts), with flanges at every joint, handwheel valves that turn
-// a quarter on each onset, and light pulses that run the routes on the beat.
-// Everything is instanced: straights, flanges and valve bodies share one
+// (conduitRoute.ts), with flanges at every joint and light pulses that run
+// the routes on the beat. No valves: handwheel valves were tried on the racks
+// and cut from the design. Everything is instanced: straights and flanges share one
 // cylinder mesh, elbows one mesh per bend ratio. Structural params rebuild the
-// layout; per-frame work is O(valves + pulses × segments) and allocation-free.
+// layout; per-frame work is O(pulses × segments) and allocation-free.
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { useDeckFrame } from '../render/useDeckFrame'
 import { audioFrame } from '../audio/frame'
 import { createPresetMaterial } from './materials'
 import { SECONDARY_LAYER_KINDS } from './registry'
 import {
-  VALVE_BODY_LENGTH, VALVE_BODY_RADIUS, layoutConduits, pointOnPath, straightReach,
+  layoutConduits, pointOnPath, straightReach,
   type ConduitLayout, type CylinderPlacement,
 } from './conduitRoute'
 import { advancePulse, freePulse, isFree, launchPulse, type Pulse } from './conduitPulse'
@@ -38,26 +37,14 @@ const PULSE_GLOW = 1.8
 /** Silence still shows the plant working, slower and dimmer. */
 const IDLE_PERIOD = 2.6
 const IDLE_LEVEL = 0.45
-const VALVE_SNAP = 14 // 1/s: a quarter turn lands in ~0.2 s
 const FLANGE_SHADE = 0.55
-const BODY_SHADE = 0.8
 const WHITE = new THREE.Color(1, 1, 1)
 
 const CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 14, 1)
 const SLEEVE = new THREE.CylinderGeometry(1, 1, 1, 10, 1)
-/** Handwheel in bores: stem up local +Y, rim + 4 spokes in the XZ plane. */
-const WHEEL = (() => {
-  const stem = new THREE.CylinderGeometry(0.35, 0.35, 3, 8).translate(0, 1.5, 0)
-  const rim = new THREE.TorusGeometry(1.8, 0.28, 6, 20).rotateX(Math.PI / 2).translate(0, 3, 0)
-  const spokes = [0, 1].map((k) => new THREE.BoxGeometry(3.6, 0.22, 0.32).rotateY((k * Math.PI) / 2).translate(0, 3, 0))
-  const merged = mergeGeometries([stem, rim, ...spokes].map((g) => g.toNonIndexed()))!
-  merged.computeVertexNormals()
-  return merged
-})()
 
 const _m = new THREE.Matrix4()
 const _q = new THREE.Quaternion()
-const _spin = new THREE.Quaternion()
 const _s = new THREE.Vector3()
 const _p = new THREE.Vector3()
 const _t = new THREE.Vector3()
@@ -80,13 +67,12 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
   const bundle = Math.round(params.bundle ?? DEFAULTS.bundle)
   const bore = params.bore ?? DEFAULTS.bore
   const spread = params.spread ?? DEFAULTS.spread
-  const valveChance = params.valves ?? DEFAULTS.valves
   const pulse = params.pulse ?? DEFAULTS.pulse
   const speed = params.speed ?? DEFAULTS.speed
 
   const layout: ConduitLayout = useMemo(
-    () => layoutConduits(seed, { runs, length, bundle, bore, spread, valves: valveChance }),
-    [seed, runs, length, bundle, bore, spread, valveChance],
+    () => layoutConduits(seed, { runs, length, bundle, bore, spread }),
+    [seed, runs, length, bundle, bore, spread],
   )
   const elbowGroups = useMemo(() => {
     const groups = new Map<number, ConduitLayout['elbows']>()
@@ -112,28 +98,14 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
 
   const pipeRef = useRef<THREE.InstancedMesh>(null!)
   const elbowRefs = useRef<(THREE.InstancedMesh | null)[]>([])
-  const valveRef = useRef<THREE.InstancedMesh>(null!)
   const pulseRef = useRef<THREE.InstancedMesh>(null!)
-  const bodies = useMemo(() => layout.valves.map((v) => {
-    const line = layout.pipes[v.pipe].segments[v.segment]
-    return {
-      position: v.position,
-      quaternion: new THREE.Quaternion().setFromUnitVectors(_up, line.kind === 'line' ? line.dir : _up),
-      length: VALVE_BODY_LENGTH * layout.bore,
-      radius: VALVE_BODY_RADIUS * layout.bore,
-    }
-  }), [layout])
-  const pipeCount = layout.straights.length + layout.flanges.length + bodies.length
+  const pipeCount = layout.straights.length + layout.flanges.length
   const pulseCount = Math.max(1, layout.pipes.length * PULSES_PER_PIPE)
-  const valveCount = Math.max(1, layout.valves.length)
 
   const motion = useMemo(() => ({
     pulses: Array.from({ length: layout.pipes.length * PULSES_PER_PIPE }, (_, i): Pulse => freePulse(Math.floor(i / PULSES_PER_PIPE))),
     lastOnset: audioFrame.onsetId,
     lastLaunch: -Infinity,
-    angle: 0,
-    target: 0,
-    valveQuats: layout.valves.map((v) => new THREE.Quaternion().setFromUnitVectors(_up, v.axis)),
   }), [layout])
 
   useLayoutEffect(() => {
@@ -141,7 +113,6 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
     pipes.count = pipeCount
     writeCylinders(pipes, layout.straights, 0, 1)
     writeCylinders(pipes, layout.flanges, layout.straights.length, FLANGE_SHADE)
-    writeCylinders(pipes, bodies, layout.straights.length + layout.flanges.length, BODY_SHADE)
     pipes.instanceMatrix.needsUpdate = true
     if (pipes.instanceColor) pipes.instanceColor.needsUpdate = true
     elbowGroups.forEach((group, g) => {
@@ -157,15 +128,6 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     })
-    const valves = valveRef.current
-    valves.count = layout.valves.length
-    layout.valves.forEach((v, i) => {
-      _s.setScalar(layout.bore)
-      valves.setMatrixAt(i, _m.compose(v.position, motion.valveQuats[i], _s))
-    })
-    for (let i = 0; i < valveCount; i++) valves.setColorAt(i, WHITE)
-    valves.instanceMatrix.needsUpdate = true
-    if (valves.instanceColor) valves.instanceColor.needsUpdate = true
     const sleeves = pulseRef.current
     _m.makeScale(0, 0, 0)
     for (let i = 0; i < pulseCount; i++) {
@@ -176,27 +138,12 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
     }
     sleeves.instanceMatrix.needsUpdate = true
     if (sleeves.instanceColor) sleeves.instanceColor.needsUpdate = true
-  }, [layout, elbowGroups, motion, bodies, pipeCount, valveCount, pulseCount])
+  }, [layout, elbowGroups, motion, pipeCount, pulseCount])
 
   useDeckFrame((state, delta) => {
     const t = state.clock.elapsedTime
     const dt = Math.min(delta, 0.05)
     const resp = Math.min(1, reactivity)
-
-    // Valves: a quarter turn per onset, snapping in rather than drifting.
-    if (audioFrame.onsetId !== motion.lastOnset) motion.target += Math.PI / 2
-    const step = (motion.target - motion.angle) * Math.min(1, dt * VALVE_SNAP)
-    if (Math.abs(motion.target - motion.angle) > 1e-4 && layout.valves.length > 0) {
-      motion.angle += step
-      const valves = valveRef.current
-      _spin.setFromAxisAngle(_up, motion.angle)
-      _s.setScalar(layout.bore)
-      for (let i = 0; i < layout.valves.length; i++) {
-        _q.copy(motion.valveQuats[i]).multiply(_spin)
-        valves.setMatrixAt(i, _m.compose(layout.valves[i].position, _q, _s))
-      }
-      valves.instanceMatrix.needsUpdate = true
-    }
 
     // Pulses: each pipe launches one per onset (idle cadence in silence)
     // into a free slot.
@@ -255,7 +202,6 @@ export function Conduits({ seed, params, palette, material: preset, reactivity }
           frustumCulled={false}
         />
       ))}
-      <instancedMesh key={`v${valveCount}`} ref={valveRef} args={[WHEEL, undefined, valveCount]} material={surface} frustumCulled={false} />
       <instancedMesh key={`s${pulseCount}`} ref={pulseRef} args={[SLEEVE, undefined, pulseCount]} material={glow} frustumCulled={false} />
     </group>
   )

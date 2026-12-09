@@ -92,7 +92,6 @@ export const SECONDARY_LAYER_KINDS: Record<SecondaryLayerKind, { label: string; 
       { id: 'bundle', label: 'Bundle', min: 1, max: 4, default: 3, step: 1, structural: true },
       { id: 'bore', label: 'Bore', min: 0.02, max: 0.16, default: 0.07, structural: true },
       { id: 'spread', label: 'Spread', min: 4, max: 16, default: 10, structural: true },
-      { id: 'valves', label: 'Valves', min: 0, max: 1, default: 0.4, structural: true },
       { id: 'pulse', label: 'Pulse', min: 0, max: 1, default: 0.6, structural: false },
       { id: 'speed', label: 'Flow', min: 0, max: 3, default: 1, structural: false },
     ],

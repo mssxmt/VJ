@@ -104,6 +104,17 @@ describe('scene document boundaries', () => {
     expect(() => parseScene({ ...createScene(), layers: [layerOf('lasers')] })).toThrow(/must be one of/)
   })
 
+  it('loads a stored conduits layer that still carries the retired valves param, dropping it', () => {
+    const layer = {
+      id: UNKNOWN_ID, enabled: true, kind: 'conduits', seed: 7,
+      params: { ...defaultLayerParams('conduits'), valves: 0.4 },
+      position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], material: 'chrome',
+    }
+    const parsed = parseScene({ ...createScene(), layers: [layer] }).layers[0]
+    expect(parsed.params).toEqual(defaultLayerParams('conduits'))
+    expect(parsed.params).not.toHaveProperty('valves')
+  })
+
   it('empties pads whose scene no longer exists instead of rejecting the workspace', () => {
     const workspace = createWorkspace()
     const kept = workspace.projects[0].scenes[0].id

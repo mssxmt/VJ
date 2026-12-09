@@ -22,8 +22,6 @@ export interface ConduitParams {
   bore: number
   /** Edge of the routing volume. */
   spread: number
-  /** Chance of a valve on each eligible leg. */
-  valves: number
 }
 
 export type PathSegment =
@@ -54,14 +52,6 @@ export interface ElbowPlacement {
   ratio: number
 }
 
-export interface ValvePlacement {
-  pipe: number
-  segment: number
-  position: THREE.Vector3
-  /** Handwheel axis (unit, across the pipe). */
-  axis: THREE.Vector3
-}
-
 export interface ConduitLayout {
   bore: number
   pipes: PipePath[]
@@ -69,7 +59,6 @@ export interface ConduitLayout {
   elbows: ElbowPlacement[]
   /** Flanges at every joint and blind caps at the open ends. */
   flanges: CylinderPlacement[]
-  valves: ValvePlacement[]
 }
 
 const GRID = 8
@@ -78,23 +67,12 @@ const GRID = 8
  *  2-cell core the pipes crossed in front of it from every orbit angle. */
 const CORE = 4
 /** Pipe centre spacing inside a bundle, in bores. */
-export const BUNDLE_GAP = 2.8
+const BUNDLE_GAP = 2.8
 /** Innermost elbow bend radius, in bores (above 1: the tube must not fold). */
 const INNER_BEND = 1.6
 /** Flange radius in bores: two neighbours at BUNDLE_GAP never touch. */
-export const FLANGE_RADIUS = 1.3
+const FLANGE_RADIUS = 1.3
 const FLANGE_THICKNESS = 0.55
-/** Valve body around the pipe, in bores. BUNDLE_GAP leaves 0.1 bore between
- *  a body and its neighbouring pipe. */
-export const VALVE_BODY_RADIUS = 1.7
-export const VALVE_BODY_LENGTH = 2.6
-/** Along-leg shift of each edge valve, in bores, opposite ways for the two
- *  edges: at one station the bodies of a two-pipe rack (2 × 1.7 across a
- *  2.8 gap) overlapped. Every pipe of a rack leaves and enters a leg at the
- *  same along-leg station, so opposite shifts always separate them. */
-const VALVE_STAGGER = VALVE_BODY_LENGTH / 2 + 0.25
-/** Shortest leg that seats a staggered body clear of both end flanges. */
-const VALVE_LEG = 2 * (VALVE_STAGGER + VALVE_BODY_LENGTH / 2 + FLANGE_THICKNESS)
 /** Share of a cell the widest elbow pair may take. */
 const CELL_FILL = 0.8
 const MAX_STEPS = 3
@@ -193,7 +171,7 @@ export function layoutConduits(seed: number, params: ConduitParams): ConduitLayo
   const bend0 = (halfRack + INNER_BEND) * bore
   const rng = createRng((seed ^ 0x2c1b3c6d) >>> 0)
 
-  const layout: ConduitLayout = { bore, pipes: [], straights: [], elbows: [], flanges: [], valves: [] }
+  const layout: ConduitLayout = { bore, pipes: [], straights: [], elbows: [], flanges: [] }
   const routes = routeRuns(seed, params)
   routes.forEach((route, run) => {
     const { points, dirs } = route
@@ -208,15 +186,12 @@ export function layoutConduits(seed: number, params: ConduitParams): ConduitLayo
       const dot = prev.dot(dirs[l])
       sides.push(Math.abs(dot) > 0.5 ? dirs[l - 1].clone().multiplyScalar(-dot) : prev.clone())
     }
-    const valveLegs = new Set<number>()
-    for (let l = 0; l < dirs.length; l++) if (rng() < params.valves) valveLegs.add(l)
 
     for (let j = 0; j < bundle; j++) {
       const offset = (j - (bundle - 1) / 2) * BUNDLE_GAP * bore
       const segments: PathSegment[] = []
       let cursor = points[0].clone().addScaledVector(sides[0], offset)
-      const pipeIndex = layout.pipes.length
-      const addLine = (to: THREE.Vector3, dir: THREE.Vector3, leg: number) => {
+      const addLine = (to: THREE.Vector3, dir: THREE.Vector3) => {
         const length = cursor.distanceTo(to)
         segments.push({ kind: 'line', from: cursor.clone(), to: to.clone(), dir: dir.clone(), length })
         layout.straights.push({ position: cursor.clone().lerp(to, 0.5), quaternion: along(dir), length, radius: bore })
@@ -227,17 +202,6 @@ export function layoutConduits(seed: number, params: ConduitParams): ConduitLayo
             length: FLANGE_THICKNESS * bore,
             radius: FLANGE_RADIUS * bore,
           })
-        }
-        // Valves ride the bundle's edge pipes, wheels facing out of the rack.
-        const edge = bundle === 1 || j === 0 || j === bundle - 1
-        if (valveLegs.has(leg) && edge && length > VALVE_LEG * bore) {
-          const sign = j === 0 ? -1 : 1
-          const position = cursor.clone().lerp(to, 0.5)
-          const outward = sides[leg].clone().multiplyScalar(bundle === 1 ? 1 : sign)
-          // A lone pipe has no rack to face out of: its wheel turns away from the core.
-          if (bundle === 1 && outward.dot(position) < 0) outward.negate()
-          if (bundle > 1) position.addScaledVector(dir, sign * VALVE_STAGGER * bore)
-          layout.valves.push({ pipe: pipeIndex, segment: segments.length - 1, position, axis: outward })
         }
         cursor = to.clone()
       }
@@ -251,7 +215,7 @@ export function layoutConduits(seed: number, params: ConduitParams): ConduitLayo
           .addScaledVector(sOut, offset)
           .addScaledVector(sIn, -offset * sIn.dot(sOut))
         const radius = bend0 - offset * sIn.dot(dOut)
-        addLine(corner.clone().addScaledVector(dIn, -radius), dIn, l - 1)
+        addLine(corner.clone().addScaledVector(dIn, -radius), dIn)
         const center = corner.clone().addScaledVector(dIn, -radius).addScaledVector(dOut, radius)
         const ex = dOut.clone().negate()
         const ey = dIn.clone()
@@ -260,7 +224,7 @@ export function layoutConduits(seed: number, params: ConduitParams): ConduitLayo
         cursor = corner.clone().addScaledVector(dOut, radius)
       }
       const last = dirs.length - 1
-      addLine(points[last + 1].clone().addScaledVector(sides[last], offset), dirs[last], last)
+      addLine(points[last + 1].clone().addScaledVector(sides[last], offset), dirs[last])
       layout.pipes.push({ run, segments, length: segments.reduce((a, s) => a + s.length, 0) })
     }
   })
