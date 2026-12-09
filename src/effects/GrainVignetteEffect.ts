@@ -45,7 +45,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 }
 `
 
-class GrainVignetteEffectImpl extends Effect {
+export class GrainVignetteEffectImpl extends Effect {
   constructor({ grain = 0, vignette = 0 } = {}) {
     super('GrainVignetteEffect', fragmentShader, {
       uniforms: new Map([

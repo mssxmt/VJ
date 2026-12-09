@@ -1,6 +1,7 @@
 // Pure formatting for the HUD readouts. No DOM / three imports so the whole
 // module stays unit-testable in node. Vocabulary is deliberately app-native
 // (SEED / PRT / SYM / BND) — never the reference image's TRK/LOCK strings.
+import { PATTERN_CODE, patternFromValue } from '../machine/patterns'
 
 /** 'SEED 0847' — zero-padded, clamped to the machine.seed range. */
 export function formatSeed(seed: number): string {
@@ -8,8 +9,9 @@ export function formatSeed(seed: number): string {
   return `SEED ${String(s).padStart(4, '0')}`
 }
 
-export function formatPattern(isOrganism: boolean): string {
-  return isOrganism ? 'ORG' : 'MCH'
+/** 'LAT' — three-letter code of the machine.pattern value. */
+export function formatPattern(value: number): string {
+  return PATTERN_CODE[patternFromValue(value)]
 }
 
 /** 'PRT 07' — tracked-part identifier. */

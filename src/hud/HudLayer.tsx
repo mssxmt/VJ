@@ -1,16 +1,15 @@
 // In-canvas measurement HUD. Paints an offscreen 2D canvas once per frame and
 // lets HudOverlayEffect composite it inside the postprocessing chain — a DOM
 // overlay would be invisible to canvas.captureStream recordings. Mounted after
-// CameraRig/Effects in App so this useFrame runs last at priority 0 and sees
+// DeckCameraRig/Effects so this useFrame runs last at priority 0 and sees
 // this frame's mesh + camera transforms.
 import { useEffect, useRef, type MutableRefObject } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
-import { hudSurface } from './hudCanvas'
-import { hudTracking } from './tracking'
 import { audioFrame } from '../audio/frame'
-import { effectiveValue } from '../control/store'
 import { MAX_TRACKED } from '../control/params'
+import { useDeck, type DeckRuntime } from '../render/DeckContext'
+import type { HudTracking } from './tracking'
 import { recorder } from '../recorder'
 import {
   createSlot,
@@ -117,6 +116,7 @@ function drawTopLeft(
   u: number,
   a: number,
   elapsed: number,
+  deck: DeckRuntime,
 ): void {
   const x = r.x0 + 14 * u
   const y = r.y0 + 16 * u
@@ -124,12 +124,12 @@ function drawTopLeft(
   ctx.textBaseline = 'top'
   ctx.font = hudFont(400, 21 * u)
   ctx.fillStyle = `rgba(${BASE}, ${0.9 * a})`
-  ctx.fillText(formatSeed(effectiveValue('machine.seed')), x, y)
+  ctx.fillText(formatSeed(deck.read('machine.seed')), x, y)
   ctx.font = hudFont(300, 15 * u)
   ctx.fillStyle = `rgba(${DIM}, ${a})`
-  const pat = formatPattern(effectiveValue('machine.pattern') > 0.5)
-  const sym = Math.round(effectiveValue('machine.symmetry'))
-  const parts = Math.round(effectiveValue('machine.partCount'))
+  const pat = formatPattern(deck.read('machine.pattern'))
+  const sym = Math.round(deck.read('machine.symmetry'))
+  const parts = Math.round(deck.read('machine.partCount'))
   ctx.fillText(`${pat} · SYM ${sym} · P ${parts}`, x, y + 30 * u)
   // Session clock: tenths tick 10x/s so the cluster visibly runs even when the
   // audio is silent — the "instrument is alive" floor state made literal.
@@ -146,6 +146,7 @@ function drawBottomRight(
   u: number,
   a: number,
   camera: THREE.Camera,
+  deck: DeckRuntime,
 ): void {
   const x = r.x1 - 14 * u
   let y = r.y1 - 16 * u
@@ -157,7 +158,7 @@ function drawBottomRight(
   // even when the telemetry has breathed down to its floor. The dot is an
   // arc, not '●': the bundled latin woff2 subset lacks U+25CF, and a fallback
   // glyph would break the monospace rhythm.
-  if (recorder.recording && effectiveValue('hud.recBurnIn') > 0.5) {
+  if (recorder.recording && deck.read('hud.recBurnIn') > 0.5) {
     const elapsed = (performance.now() - recorder.startedAt) / 1000
     const blink = (Math.sin((performance.now() / 1000) * Math.PI * 1.8) + 1) / 2
     const alpha = 0.45 + 0.4 * blink
@@ -171,7 +172,7 @@ function drawBottomRight(
     ctx.fill()
     y -= 27 * u
   }
-  if (effectiveValue('auto.master') > 0.5) {
+  if (deck.read('auto.master') > 0.5) {
     ctx.font = hudFont(400, 15 * u)
     ctx.fillStyle = `rgba(${BASE}, ${0.8 * a})`
     ctx.fillText('AUTO', x, y)
@@ -266,17 +267,19 @@ function drawBrackets(
   slots: SlotState[],
   lastGen: MutableRefObject<number>,
   slotStamps: number[],
+  tracking: HudTracking,
+  deck: DeckRuntime,
 ): void {
-  if (hudTracking.generation !== lastGen.current) {
-    lastGen.current = hudTracking.generation
+  if (tracking.generation !== lastGen.current) {
+    lastGen.current = tracking.generation
     for (let i = 0; i < slots.length; i++) {
       triggerAcquire(slots[i], i * 0.12)
       slotStamps[i] = 0
     }
   }
   const targets = Math.min(
-    Math.round(effectiveValue('hud.targets')),
-    hudTracking.parts.length,
+    Math.round(deck.read('hud.targets')),
+    tracking.parts.length,
   )
   camera.updateMatrixWorld()
   ctx.textAlign = 'left'
@@ -285,7 +288,7 @@ function drawBrackets(
   for (let i = 0; i < slots.length; i++) {
     // Slots beyond the target count are fed silence so lowering then raising
     // hud.targets fades and re-acquires instead of popping stale locked slots.
-    const part = i < targets ? hudTracking.parts[i] : undefined
+    const part = i < targets ? tracking.parts[i] : undefined
     const slot = slots[i]
     // Convulsion: re-acquire ONLY the bracket whose target actually snapped to
     // a new pose (alpha preserved) — the others hold their lock.
@@ -299,8 +302,8 @@ function drawBrackets(
 
     // Real projection of the real part — the brackets track geometry, they
     // are not composed decoration.
-    part.mesh.updateWorldMatrix(true, false)
-    _world.setFromMatrixPosition(part.mesh.matrixWorld)
+    part.object.updateWorldMatrix(true, false)
+    _world.setFromMatrixPosition(part.object.matrixWorld)
     const dist = camera.position.distanceTo(_world)
     _world.project(camera)
     if (_world.z > 1 || _world.z < -1) continue
@@ -341,6 +344,7 @@ function drawBrackets(
 }
 
 export function HudLayer() {
+  const deck = useDeck()
   const slots = useRef<SlotState[]>(Array.from({ length: MAX_TRACKED }, createSlot))
   const lastGen = useRef(-1)
   const slotStamps = useRef<number[]>(new Array(MAX_TRACKED).fill(0))
@@ -351,11 +355,10 @@ export function HudLayer() {
     loadHudFonts()
   }, [])
 
-  useFrame((state, delta) => {
+  useDeckFrame((state, delta) => {
     const dt = Math.min(delta, 0.05) // clamp to avoid jumps on tab refocus
-    const { canvas, ctx, texture } = hudSurface()
-    if (effectiveValue('hud.visible') < 0.5) {
-      // One clear + upload, then idle: a hidden HUD must cost nothing per frame.
+    const { canvas, ctx, texture } = deck.hudSurface()
+    if (deck.read('hud.visible') < 0.5) {
       if (!cleared.current) {
         ctx.clearRect(0, 0, canvas.width, canvas.height)
         texture.needsUpdate = true
@@ -391,10 +394,9 @@ export function HudLayer() {
 
     const r = computeSafeRect(w, h, u)
     drawFrameFurniture(ctx, r, u, a)
-    drawTopLeft(ctx, r, u, a, state.clock.elapsedTime)
-    drawBottomRight(ctx, r, u, a, state.camera)
-    drawBrackets(ctx, state.camera, w, h, u, dt, slots.current, lastGen, slotStamps.current)
-
+    drawTopLeft(ctx, r, u, a, state.clock.elapsedTime, deck)
+    drawBottomRight(ctx, r, u, a, state.camera, deck)
+    drawBrackets(ctx, state.camera, w, h, u, dt, slots.current, lastGen, slotStamps.current, deck.tracking, deck)
     texture.needsUpdate = true
   })
 

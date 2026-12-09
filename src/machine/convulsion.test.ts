@@ -47,6 +47,22 @@ describe('convulsePoses', () => {
         expect(v).toBeLessThan(4)
       }
   })
+  it('switches linked parts together to the same pose, per copy, and leaves unlinked parts independent', () => {
+    // parts 1-3 form one articulated arm; part 4 stands alone
+    const poseCounts = new Uint8Array([1, 4, 4, 4, 4])
+    const links = new Int32Array([-1, 0, 0, 0, -1])
+    let independentDiffered = false
+    for (let seed = 1; seed < 40; seed++) {
+      const idx = new Uint8Array(10)
+      for (let event = 0; event < 4; event++) convulsePoses(idx, poseCounts, 2, 0.6, seed * 31 + event, undefined, links)
+      for (let c = 0; c < 2; c++) {
+        const arm = [1, 2, 3].map((p) => idx[c * 5 + p])
+        expect(new Set(arm).size).toBe(1)
+        if (idx[c * 5 + 4] !== arm[0]) independentDiffered = true
+      }
+    }
+    expect(independentDiffered).toBe(true)
+  })
   it('switches nothing at probability 0', () => {
     const idx = new Uint8Array(8)
     expect(convulsePoses(idx, counts(), 2, 0, 7)).toBe(0)

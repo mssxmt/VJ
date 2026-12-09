@@ -3,13 +3,12 @@
 // then FADES out at full length (does not retract). Center-bright gradient,
 // electrical flicker, and sparking particles along the shaft. Additive +
 // toneMapped-off so it reads as energy/light.
-import { useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useEffect, useMemo, useRef } from 'react'
+import { useDeckFrame } from '../render/useDeckFrame'
 import * as THREE from 'three'
 import { audioFrame } from '../audio/frame'
 import { HIGH_BAND } from '../audio/bands'
-import { effectiveValue } from '../control/store'
-import { machineOrientation } from './orientation'
+import { useDeck } from '../render/DeckContext'
 
 const HIGH_FLOOR = 0.06 // absolute floor below which highs can't fire
 const HIGH_REL = 1.7 // high must exceed this x its recent average (rising edge)
@@ -35,10 +34,15 @@ const BEAM_GEO = (() => {
   return g
 })()
 
-// Sparking particles along the beam shaft.
+// Sparking particles along the beam shaft. The buffer is deck-owned: its
+// positions are rewritten every frame, so two decks must not share one.
 const SPARK_COUNT = 180
-const SPARK_GEO = new THREE.BufferGeometry()
-SPARK_GEO.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPARK_COUNT * 3), 3))
+
+function createSparkGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPARK_COUNT * 3), 3))
+  return geo
+}
 
 interface Spark {
   pos: THREE.Vector3
@@ -47,6 +51,7 @@ interface Spark {
 }
 
 export function EmpBeam() {
+  const deck = useDeck()
   const beamRef = useRef<THREE.Mesh>(null!)
   const matRef = useRef<THREE.MeshBasicMaterial>(null!)
   const pointsRef = useRef<THREE.Points>(null!)
@@ -67,6 +72,8 @@ export function EmpBeam() {
   const highAboveBaseline = useRef(false)
   // Orient group: the beam shaft follows the machine's tumble (not world-fixed).
   const orientRef = useRef<THREE.Group>(null!)
+  const sparkGeo = useMemo(createSparkGeometry, [])
+  useEffect(() => () => sparkGeo.dispose(), [sparkGeo])
 
   const sparks = useMemo<Spark[]>(
     () =>
@@ -78,14 +85,14 @@ export function EmpBeam() {
     [],
   )
 
-  useFrame((state, delta) => {
-    const want = effectiveValue('effects.empBeam') > 0.5
+  useDeckFrame((state, delta) => {
+    const want = deck.read('effects.empBeam') > 0.5 && deck.read('machine.visible') > 0.5
     const t = state.clock.elapsedTime
     const high = audioFrame.bands[HIGH_BAND]
 
     // Follow the machine's tumble so the beam is "up/down" relative to the
     // machine, not world-fixed.
-    if (orientRef.current) orientRef.current.quaternion.copy(machineOrientation.quaternion)
+    if (orientRef.current) orientRef.current.quaternion.copy(deck.orientation.quaternion)
 
     // Energy (opacity driver): continuous high-band glow + transient spike.
     let next = energy.current * Math.pow(0.86, delta * 60)
@@ -147,7 +154,7 @@ export function EmpBeam() {
 
     // Sparks: integrate alive ones, compact to the front, constrain draw range.
     if (pointsRef.current && pointsMatRef.current) {
-      const attr = SPARK_GEO.getAttribute('position') as THREE.BufferAttribute
+      const attr = sparkGeo.getAttribute('position') as THREE.BufferAttribute
       let alive = 0
       for (let i = 0; i < sparks.length; i++) {
         const s = sparks[i]
@@ -159,7 +166,7 @@ export function EmpBeam() {
         }
       }
       attr.needsUpdate = true
-      SPARK_GEO.setDrawRange(0, alive)
+      sparkGeo.setDrawRange(0, alive)
       sparkEnergy.current *= Math.pow(0.9, delta * 60)
       pointsRef.current.visible = want && alive > 0
       pointsMatRef.current.opacity = Math.min(1, sparkEnergy.current)
@@ -182,7 +189,7 @@ export function EmpBeam() {
         />
       </mesh>
 
-      <points ref={pointsRef} geometry={SPARK_GEO} visible={false}>
+      <points ref={pointsRef} geometry={sparkGeo} visible={false}>
         <pointsMaterial
           ref={pointsMatRef}
           color={BEAM_COLOR}

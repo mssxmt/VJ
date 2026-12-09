@@ -1,12 +1,13 @@
 import { Effect } from 'postprocessing'
 import { Uniform } from 'three'
 import { wrapEffect } from '@react-three/postprocessing'
-import { hudSurface } from '../hud/hudCanvas'
+import { EMPTY_HUD_TEXTURE } from '../render/DeckContext'
 
-// Composites the HUD canvas over the tonemapped image. Lives in the effect
-// chain (not the DOM) so canvas.captureStream recordings contain the HUD.
-// The texture comes from the module singleton rather than a prop: wrapEffect
-// keys its args memo on JSON.stringify(props), which would serialize a
+// Composites the deck's HUD canvas over the tonemapped image. Lives in the
+// effect chain (not the DOM) so canvas.captureStream recordings contain the
+// HUD. The texture binds to a placeholder here and is switched to the deck's
+// real surface imperatively every frame (Effects useFrame): wrapEffect keys
+// its args memo on JSON.stringify(props), which would serialize a
 // THREE.Texture.
 const fragmentShader = /* glsl */ `
 uniform sampler2D hudMap;
@@ -22,11 +23,11 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 }
 `
 
-class HudOverlayEffectImpl extends Effect {
+export class HudOverlayEffectImpl extends Effect {
   constructor() {
     super('HudOverlayEffect', fragmentShader, {
       uniforms: new Map<string, Uniform>([
-        ['hudMap', new Uniform(hudSurface().texture)],
+        ['hudMap', new Uniform(EMPTY_HUD_TEXTURE)],
         ['opacity', new Uniform(0)],
       ]),
     })

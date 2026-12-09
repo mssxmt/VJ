@@ -1,5 +1,9 @@
 import { createRng, pick, range } from '../lib/random'
 import { BAND_COUNT } from '../audio/bands'
+import type { PatternId } from './patterns'
+import type { AcceleratorPartType } from './grammars/acceleratorParts'
+import type { SatellitePartType } from './grammars/satelliteParts'
+import type { StationPartType } from './grammars/stationParts'
 
 export type PartType =
   | 'core'
@@ -14,15 +18,29 @@ export type PartType =
   | 'cable'
   | 'vent'
   | 'strut'
-  // organism part types — smooth fluid-metal masses and flowing tendrils
-  | 'nucleus'
-  | 'blob'
-  | 'bulb'
-  | 'stalk'
-  | 'tendril'
+  // mechanical joints and drives
+  | 'piston'
+  | 'clevis'
+  | 'claw'
+  | 'flange'
+  // pattern vocabularies beyond machine (see patternGenerators.ts)
+  | 'anchor' // invisible root: lets a grammar place every part freely
+  | 'node'
+  | 'rod'
+  | 'crystal'
+  | 'hoop'
+  | 'band'
+  | 'disc'
+  | 'plate'
+  | 'hexplate'
+  | 'voxel'
+  // vocabularies of the grammars in ./grammars (declared beside them)
+  | SatellitePartType
+  | StationPartType
+  | AcceleratorPartType
 
-/** Live switch between the two rendered object patterns. */
-export type Pattern = 'machine' | 'organism'
+/** Live switch between the rendered object patterns (machine.pattern). */
+export type Pattern = PatternId
 
 /** Frequency-band index into BAND_DEFS (see src/audio/bands.ts). */
 export type Band = number
@@ -54,6 +72,23 @@ export interface MachinePart {
   /** Alternate local poses (index 0 = the original placement). Convulsions
    *  snap between these at runtime. Absent on the anchored root. */
   poses?: PartPose[]
+  /** Continuous orbit about the object origin (gyro rings + satellites).
+   *  Parts sharing a `group` turn together, driven by the group's band. */
+  spin?: { axis: [number, number, number]; rate: number; group: number }
+  /** Scatter direction override (unit vector); default is a seeded random
+   *  direction. Grammars use it so parts fly apart along their own logic —
+   *  radially for shards, sideways for stacked slices, axis-aligned voxels. */
+  escape?: [number, number, number]
+  /** Never scatters (structural spine / hub parts of a grammar). */
+  anchored?: boolean
+  /** Parts sharing a cohort scatter as one rigid block (same timing, speed
+   *  and escape): a lattice octant, a stack slice with its studs, a folding
+   *  solar wing. Without it every part flies on its own clock and a
+   *  precise structure dissolves into confetti. */
+  cohort?: number
+  /** Parts sharing a poseLink switch convulsion poses together (and must have
+   *  the same number of poses): an articulated arm re-poses as one piece. */
+  poseLink?: number
 }
 
 export interface MachineConfig {
@@ -79,19 +114,6 @@ const CHILD_TYPES: readonly PartType[] = [
   'cable',
   'vent',
   'strut',
-]
-
-// Organism children: flowing tubes (stalk/tendril) dominate for a liquid-metal
-// strand look; small blobs/bulbs cluster as droplets. No large wrapping shell —
-// nothing cyst-like.
-const ORGANISM_CHILD_TYPES: readonly PartType[] = [
-  'stalk',
-  'stalk',
-  'tendril',
-  'tendril',
-  'blob',
-  'blob',
-  'bulb',
 ]
 
 export function countParts(root: MachinePart): number {
@@ -188,6 +210,7 @@ export function generateMachine(config: MachineConfig): MachinePart {
 
   const root = makePart('core')
   root.scale = [1.2, 1.2, 1.2]
+  root.anchored = true
   const all: MachinePart[] = [root]
 
   while (all.length < config.partCount) {
@@ -210,60 +233,5 @@ export function generateMachine(config: MachineConfig): MachinePart {
     all.push(part)
   }
   addConvulsionPoses(root, config.seed)
-  return root
-}
-
-/**
- * Organic alternative to generateMachine. Returns the SAME MachinePart tree
- * shape so flatten/renderer/scatter/useFrame are reused unchanged — only the
- * types, geometry, and material set differ. Continuous rotations + tight
- * spread + flowing tubes (stalk/tendril) with small droplet blobs read as one
- * smooth fluid-metal mass, NOT a crystal/geode and not a pile of cysts.
- */
-export function generateOrganism(config: MachineConfig): MachinePart {
-  const rng = createRng(config.seed)
-  let nextId = 0
-  // Softer reactivity than the machine: gentler punch, slower spin.
-  const makePart = (type: PartType): MachinePart => ({
-    id: nextId++,
-    type,
-    position: [0, 0, 0],
-    rotation: [0, 0, 0],
-    scale: [1, 1, 1],
-    reactivity: {
-      band: Math.floor(rng() * BAND_COUNT),
-      punch: range(rng, 0.15, 0.7),
-      spin: range(rng, -0.5, 0.5),
-      flash: range(rng, 0, 1),
-    },
-    children: [],
-  })
-
-  const root = makePart('nucleus')
-  root.scale = [1.0, 1.0, 1.0]
-  const all: MachinePart[] = [root]
-
-  while (all.length < config.partCount) {
-    const parent =
-      rng() < config.complexity ? all[all.length - 1 - Math.floor(rng() * Math.min(5, all.length))] : root
-    const part = makePart(pick(rng, ORGANISM_CHILD_TYPES))
-    // Tighter spread than the machine so droplets/strands overlap into a mass.
-    const spread = 0.35 + config.complexity * 0.4
-    part.position = [range(rng, -spread, spread), range(rng, -spread, spread), range(rng, -spread, spread)]
-    // scaleSpread controls size variance (same knob as the machine pattern).
-    const variance = 1 - config.scaleSpread * rng()
-    if (part.type === 'stalk' || part.type === 'tendril') {
-      // Thin-elongate along Y for flowing liquid-metal strands.
-      part.scale = [0.22 * variance, range(rng, 1.2, 3.0) * variance, 0.22 * variance]
-    } else {
-      // blob / bulb: small droplets (kept small — no big cysts).
-      const s = range(rng, 0.3, 0.8) * variance
-      part.scale = [s, s, s]
-    }
-    // Continuous rotations — no 90° facets, fully organic silhouette.
-    part.rotation = [rng() * Math.PI * 2, rng() * Math.PI * 2, rng() * Math.PI * 2]
-    parent.children.push(part)
-    all.push(part)
-  }
   return root
 }

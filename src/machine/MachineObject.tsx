@@ -1,214 +1,104 @@
-// Machine renderer: v1's dramatic seed-driven tree (alien silhouettes — a
-// stricter assembly grammar was tried and reverted, see generate.ts), rendered
-// as Gantz-Graf dark chrome with edge wires, and convulsed on onsets by
-// snapping parts between precomputed quantized pose mutations. Flattens the
-// tree to world space so scatter throws each part along its OWN escape vector.
-// Core stays anchored as the center parts fly from.
-import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+// Primary-object renderer. The selected pattern's grammar (generate.ts /
+// patternGenerators.ts) builds a seeded part tree; flatten() resolves it to
+// object-space matrices and convulsion poses; this component draws it as
+// Gantz-Graf dark chrome with edge wires, convulses it on onsets (snapping
+// parts between precomputed legal poses), scatters parts along their own
+// escape vectors, and spins gyro ring groups.
+//
+// Rendering is INSTANCED: one InstancedMesh per (part type x wired) group and
+// one instanced LineSegments per wired type. Per-part meshes + materials +
+// panel textures (the previous scheme) cost ~1 draw call per part per
+// symmetry copy per deck — 960 draws for a 120-part x8 object — and a texture
+// upload per part on every regenerate; that was the dominant frame cost.
+// Per-instance emissive and panel-atlas cell ride on instanced attributes.
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import {
-  generateMachine,
-  generateOrganism,
-  type MachineConfig,
-  type Pattern,
-} from './generate'
+import { useDisposeWhenReplaced } from '../lib/useDisposeWhenReplaced'
+import { useDeckFrame } from '../render/useDeckFrame'
+import { useDeck } from '../render/DeckContext'
+import type { MachineConfig } from './generate'
+import { generatePattern } from './patternGenerators'
+import { patternFromValue, type PatternId } from './patterns'
 import { createConvulsionClock, shouldConvulse, convulsePoses } from './convulsion'
 import { flatten, type FlatPart } from './flatten'
-import { createPanelTexture } from './panelTexture'
+import {
+  PART_GEOMETRIES,
+  PATTERN_STYLES,
+  edgesFor,
+  type MaterialSpec,
+  type RenderedPartType,
+} from './partStyles'
+import { PANEL_INSET, getPanelAtlas, panelVariant } from './panelTexture'
 import { createRng, range } from '../lib/random'
 import { audioFrame } from '../audio/frame'
 import { BAND_COUNT, HIGH_BAND } from '../audio/bands'
-import { useParamStore, effectiveValue } from '../control/store'
-import { machineOrientation } from './orientation'
-import { hudTracking } from '../hud/tracking'
 import { MAX_TRACKED } from '../control/params'
+import type { Palette } from '../visuals/types'
 
-// --- Part geometries -------------------------------------------------------
-// bolt: revolved rivet profile (head + shaft).
-const BOLT_GEO = new THREE.LatheGeometry(
-  [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.16, 0.0),
-    new THREE.Vector2(0.16, 0.04),
-    new THREE.Vector2(0.1, 0.04),
-    new THREE.Vector2(0.1, 0.16),
-    new THREE.Vector2(0.0, 0.16),
-  ],
-  12,
-)
-// cable: arcing tube (a wire/loop primitive).
-const CABLE_GEO = new THREE.TubeGeometry(
-  new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.4, 0),
-    new THREE.Vector3(0.35, -0.1, 0.15),
-    new THREE.Vector3(0.3, 0.35, -0.15),
-    new THREE.Vector3(-0.1, 0.45, 0.1),
-    new THREE.Vector3(-0.4, 0.2, 0),
-  ]),
-  18,
-  0.045,
-  8,
-  false,
-)
-// vent: parallel fins merged into a grille.
-const VENT_GEO = (() => {
-  const fins: THREE.BufferGeometry[] = []
-  for (let i = 0; i < 6; i++) {
-    const f = new THREE.BoxGeometry(0.6, 0.03, 0.18)
-    f.translate(0, (i - 2.5) * 0.07, 0)
-    fins.push(f)
+// --- instanced shader patches ------------------------------------------------
+
+const PART_VERTEX_HEAD = /* glsl */ `
+attribute float instEmissive;
+attribute float instPanel;
+varying float vInstEmissive;
+`
+const CELL_SPAN = (0.25 - 2 * PANEL_INSET).toFixed(6)
+const CELL_INSET = PANEL_INSET.toFixed(6)
+const PART_UV = /* glsl */ `#include <uv_vertex>
+#ifdef USE_MAP
+  {
+    float cell = mod(instPanel, 16.0);
+    float flip = floor(instPanel / 16.0);
+    vec2 p = vMapUv;
+    if (mod(flip, 2.0) > 0.5) p.x = 1.0 - p.x;
+    if (flip > 1.5) p.y = 1.0 - p.y;
+    vMapUv = vec2(mod(cell, 4.0), floor(cell / 4.0)) * 0.25 + ${CELL_INSET} + clamp(p, 0.0, 1.0) * ${CELL_SPAN};
   }
-  return mergeGeometries(fins)!
-})()
-// stalk / tendril: organic tubes along a Catmull-Rom curve (no straight lines).
-const STALK_GEO = new THREE.TubeGeometry(
-  new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.5, 0),
-    new THREE.Vector3(0.1, -0.2, 0.05),
-    new THREE.Vector3(-0.08, 0.1, -0.05),
-    new THREE.Vector3(0.05, 0.4, 0.03),
-    new THREE.Vector3(0, 0.5, 0),
-  ]),
-  24,
-  0.06,
-  12,
-  false,
-)
-const TENDRIL_GEO = new THREE.TubeGeometry(
-  new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.6, 0),
-    new THREE.Vector3(0.15, -0.3, 0.1),
-    new THREE.Vector3(-0.15, 0, -0.1),
-    new THREE.Vector3(0.2, 0.3, 0.05),
-    new THREE.Vector3(-0.1, 0.55, -0.08),
-    new THREE.Vector3(0.05, 0.7, 0),
-  ]),
-  32,
-  0.04,
-  12,
-  false,
-)
-const GEOMETRIES: Record<string, THREE.BufferGeometry> = {
-  core: new THREE.BoxGeometry(1, 1, 1),
-  box: new THREE.BoxGeometry(1, 1, 1),
-  pipe: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
-  fin: new THREE.BoxGeometry(1, 0.6, 0.05),
-  antenna: new THREE.ConeGeometry(0.3, 1, 6),
-  ring: new THREE.TorusGeometry(0.5, 0.08, 20, 48), // smoothed (higher segments)
-  greeble: new THREE.BoxGeometry(0.3, 0.3, 0.3),
-  spike: new THREE.ConeGeometry(0.16, 1, 4), // sharp 4-sided pyramid thorn
-  bolt: BOLT_GEO,
-  cable: CABLE_GEO,
-  vent: VENT_GEO,
-  strut: new THREE.BoxGeometry(1, 1, 1),
-  // organism: all smooth, high-segment geometry (no crystalline facets).
-  nucleus: new THREE.IcosahedronGeometry(1.0, 4),
-  blob: new THREE.IcosahedronGeometry(0.7, 3),
-  bulb: new THREE.SphereGeometry(0.35, 24, 18),
-  stalk: STALK_GEO,
-  tendril: TENDRIL_GEO,
+#endif
+  vInstEmissive = instEmissive;`
+
+function patchPartMaterial(m: THREE.MeshStandardMaterial): void {
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = PART_VERTEX_HEAD + shader.vertexShader.replace('#include <uv_vertex>', PART_UV)
+    shader.fragmentShader =
+      'varying float vInstEmissive;\n' +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vInstEmissive;',
+      )
+  }
+  m.customProgramCacheKey = () => 'vj-part-instanced'
 }
 
-// Gantz-Graf dark chrome: the color mostly tints the environment reflection
-// (metalness 1), so "near-black" lives in these dark tints plus the darkened
-// panel albedo — pure #000 would kill the speculars that make chrome read.
-const COL_MAIN = new THREE.Color('#464b52')
-const COL_ACCENT = new THREE.Color('#33373d')
-// Cool-only emissive (the design language bans warm accents — the old #fff0c0
-// accent emissive predates that rule).
-const EMIT_MAIN = new THREE.Color('#cfe8ff')
-// Organism: fluid metal / liquid mercury — polished chrome, fully smooth.
-const COL_ORGANISM_MAIN = new THREE.Color('#cdd4dc')
-const COL_ORGANISM_ACCENT = new THREE.Color('#80868d')
-const EMIT_ORGANISM_MAIN = new THREE.Color('#cfe6ff')
-// Rounded parts render smooth-shaded (no flatShading); the rest stays faceted.
-// Organism types are all smooth.
-const SMOOTH_TYPES = new Set([
-  'ring', 'cable', 'bolt',
-  'nucleus', 'blob', 'bulb', 'stalk', 'tendril',
-])
-// Old accent family (pipes/rings/thorns/etc) maps onto the darker chrome tint.
-const ACCENT_TYPES = new Set(['pipe', 'ring', 'greeble', 'antenna', 'spike', 'bolt', 'cable'])
-const ORGANISM_ACCENT_TYPES = new Set(['stalk', 'tendril'])
-// HUD tracking prefers distinctive silhouettes so the brackets frame something
-// recognizable rather than a filler greeble.
-const TRACK_PREFERRED = new Set(['antenna', 'ring', 'spike', 'nucleus', 'bulb'])
-
-function materialProps(type: string, pattern: Pattern) {
-  if (pattern === 'organism') {
-    // Fluid metal / liquid mercury: high-polish chrome, fully smooth. Bloom
-    // + emissive pick up the cool highlights.
-    const accent = ORGANISM_ACCENT_TYPES.has(type)
-    return {
-      color: accent ? COL_ORGANISM_ACCENT : COL_ORGANISM_MAIN,
-      metalness: 1.0,
-      roughness: accent ? 0.3 : 0.12,
-      emissive: EMIT_ORGANISM_MAIN,
-      flatShading: false,
-      transparent: false,
-      opacity: 1,
-      envMapIntensity: 0.7,
-    }
+/** Lines cannot be an InstancedMesh, so wires use an InstancedBufferGeometry
+ *  whose per-instance matrix shares the host group's instanceMatrix array. */
+function patchWireMaterial(m: THREE.LineBasicMaterial): void {
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'attribute mat4 wireMatrix;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n  transformed = (wireMatrix * vec4(transformed, 1.0)).xyz;',
+      )
   }
-  const accent = ACCENT_TYPES.has(type)
-  return {
-    color: accent ? COL_ACCENT : COL_MAIN,
-    metalness: 1.0,
-    roughness: accent ? 0.32 : 0.2,
-    emissive: EMIT_MAIN,
-    flatShading: !SMOOTH_TYPES.has(type),
-    transparent: false,
-    opacity: 1,
-    envMapIntensity: 1.0,
-  }
+  m.customProgramCacheKey = () => 'vj-wire-instanced'
 }
 
-/** Only wire-carrying meshes need their faces pushed back (z-fight with the
- *  edge overlay); offsetting every machine material would be a silent global
- *  depth bias for no benefit. */
-const WIRE_HOST_PROPS = {
-  polygonOffset: true,
-  polygonOffsetFactor: 1,
-  polygonOffsetUnits: 1,
-} as const
+// --- palette ------------------------------------------------------------------
 
-// Shared wire overlay material: one instance drives every edge overlay, so
-// per-frame opacity rides a single material update. No toneMapped flag: AGX
-// runs as a postprocessing effect, so the material-level flag is a no-op here.
-const WIRE_MAT = new THREE.LineBasicMaterial({
-  color: '#9fc2d8',
-  transparent: true,
-  opacity: 0.35,
-  depthWrite: false,
-})
-// Lazy per-type edge geometries. Only faceted types get overlays: EdgesGeometry
-// at a 30° threshold yields nothing legible on smooth tubes/rings/lathes.
-const EDGE_GEOS = new Map<string, THREE.EdgesGeometry>()
-function edgesFor(type: string): THREE.EdgesGeometry {
-  let g = EDGE_GEOS.get(type)
-  if (!g) {
-    g = new THREE.EdgesGeometry(GEOMETRIES[type], 30)
-    EDGE_GEOS.set(type, g)
-  }
-  return g
+const _white = new THREE.Color('#ffffff')
+
+function tint(m: THREE.MeshStandardMaterial, spec: MaterialSpec, palette: Palette): void {
+  m.color.set(spec.tone === 'accent' ? palette.accent : palette.main).lerp(_white, spec.lighten)
+  m.emissive.set(palette.emission)
 }
 
-/** Types whose edge overlay reads as structure (flat-shaded, hard corners). */
-const WIRE_TYPES = new Set(['core', 'box', 'fin', 'vent', 'strut'])
-/** How many of the largest faceted parts carry wires. */
-const WIRE_COUNT = 8
+/** Only wire-carrying groups push their faces back (z-fight with the edge
+ *  overlay); a depth bias on every material would be silent global drift. */
+const WIRE_HOST_PROPS = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } as const
 
-// Per-frame scratch for the full-matrix render path (see useFrame).
-const _mat = new THREE.Matrix4()
-const _punch = new THREE.Vector3()
+// --- structure ----------------------------------------------------------------
 
-
-/** Build a unique scatter profile per (copy, part) so every mesh — including
- *  across symmetry copies — moves independently. Root (core / nucleus) stays
- *  anchored as the center parts fly from. */
-/** Per-(copy, part) scatter params — unique across the whole machine. */
 interface Scatter {
   escape: THREE.Vector3
   sensitivity: number
@@ -221,70 +111,256 @@ interface Scatter {
 /** History length for the per-part lagged audio reads (~0.47s at 60fps). */
 const HIST = 28
 
+/** Per-(copy, part) scatter profile. Parts move independently unless their
+ *  grammar put them in a cohort (rigid block: one shared profile per copy).
+ *  Grammar escape vectors set the direction; anchored parts never move. */
 function buildScatter(copies: number, flat: FlatPart[]): Scatter[] {
   const arr: Scatter[] = []
   for (let c = 0; c < copies; c++) {
     for (let p = 0; p < flat.length; p++) {
-      // Both pattern roots stay anchored: machine 'core' and organism 'nucleus'.
-      const isCore = flat[p].part.type === 'core' || flat[p].part.type === 'nucleus'
-      const r = createRng((((c + 1) * 73856093) ^ (flat[p].part.id * 2654435761)) >>> 0)
+      const part = flat[p].part
+      const still = part.anchored === true
+      const key = part.cohort === undefined ? part.id : 100000 + part.cohort
+      const r = createRng((((c + 1) * 73856093) ^ (key * 2654435761)) >>> 0)
+      const random = new THREE.Vector3(r() * 2 - 1, r() * 2 - 1, r() * 2 - 1).normalize()
       arr.push({
-        escape: new THREE.Vector3(r() * 2 - 1, r() * 2 - 1, r() * 2 - 1).normalize(),
-        sensitivity: isCore ? 0 : 0.6 + r() * 1.3,
+        escape: part.escape ? new THREE.Vector3(...part.escape) : random,
+        sensitivity: still ? 0 : 0.6 + r() * 1.3,
         decay: 0.82 + r() * 0.14,
-        speed: isCore ? 0 : 0.5 + r() * 1.5,
-        lag: isCore ? 0 : Math.floor(r() * HIST),
+        speed: still ? 0 : 0.5 + r() * 1.5,
+        lag: still ? 0 : Math.floor(r() * HIST),
       })
     }
   }
   return arr
 }
 
+/** Copy transforms in the object's root frame (see PatternStyle.copyMode). */
+function buildCopies(seed: number, symmetry: number, mode: 'radial' | 'ring', flat: FlatPart[]): THREE.Matrix4[] {
+  const rng = createRng(Math.floor(seed * 7.3) + 1)
+  let extent = 0.5
+  for (const fp of flat) extent = Math.max(extent, Math.hypot(fp.pos.x, fp.pos.z))
+  // Neighbouring copies on the ring sit ~2.2 extents apart (chord length) so
+  // columns stand side by side instead of fusing.
+  const ringR = symmetry > 1 ? Math.max(1.8, (extent * 1.1) / Math.sin(Math.PI / symmetry)) : 0
+  return Array.from({ length: symmetry }, (_, i) => {
+    const a = (i / symmetry) * Math.PI * 2
+    const q = new THREE.Quaternion()
+    const p = new THREE.Vector3()
+    if (mode === 'ring') {
+      q.setFromEuler(new THREE.Euler(0, -a + range(rng, -0.12, 0.12), 0))
+      p.set(Math.cos(a) * ringR, range(rng, -0.1, 0.1), Math.sin(a) * ringR)
+    } else {
+      const j = 0.06
+      q.setFromEuler(new THREE.Euler(0, a + range(rng, -0.12, 0.12), range(rng, -0.08, 0.08)))
+      p.set(range(rng, -j, j), range(rng, -j, j), range(rng, -j, j))
+    }
+    return new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1))
+  })
+}
+
+interface PartGroup {
+  type: RenderedPartType
+  spec: MaterialSpec
+  /** Flat indices drawn by this group; instance slot = copy * parts.length + j. */
+  parts: number[]
+  mesh: THREE.InstancedMesh
+  material: THREE.MeshStandardMaterial
+  emissive: THREE.InstancedBufferAttribute
+  wires: { lines: THREE.LineSegments; matrix: THREE.InstancedBufferAttribute } | null
+}
+
+interface Layout {
+  groups: PartGroup[]
+  /** flat index -> group index (-1: anchors, never drawn). */
+  groupOf: Int16Array
+  /** flat index -> slot within its group (copy 0). */
+  slotOf: Int32Array
+  wireMat: THREE.LineBasicMaterial
+}
+
+function buildLayout(
+  flat: FlatPart[],
+  copies: number,
+  pattern: PatternId,
+  palette: Palette,
+): Layout {
+  const style = PATTERN_STYLES[pattern]
+  // Wires on the N largest wire-type parts (by world volume): the masses
+  // whose edges define the silhouette. Hash tiebreak keeps equal-sized parts
+  // (voxels) from wiring only one corner of the object.
+  const wired = new Set<number>()
+  flat
+    .map((fp, i) => ({
+      i,
+      v: style.wireTypes.has(fp.part.type) ? Math.abs(fp.scale.x * fp.scale.y * fp.scale.z) : -1,
+      h: (fp.part.id * 2654435761) >>> 0,
+    }))
+    .filter((e) => e.v > 0)
+    .sort((a, b) => b.v - a.v || a.h - b.h)
+    .slice(0, style.wireCount)
+    .forEach((e) => wired.add(e.i))
+
+  const wireMat = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.35, depthWrite: false })
+  wireMat.color.set(palette.accent).lerp(_white, 0.55)
+  patchWireMaterial(wireMat)
+
+  const byKey = new Map<string, { type: RenderedPartType; wired: boolean; parts: number[] }>()
+  const groupOf = new Int16Array(flat.length).fill(-1)
+  const slotOf = new Int32Array(flat.length)
+  flat.forEach((fp, i) => {
+    if (fp.part.type === 'anchor') return
+    const type = fp.part.type as RenderedPartType
+    const key = `${type}|${wired.has(i) ? 1 : 0}`
+    let entry = byKey.get(key)
+    if (!entry) {
+      entry = { type, wired: wired.has(i), parts: [] }
+      byKey.set(key, entry)
+    }
+    slotOf[i] = entry.parts.length
+    entry.parts.push(i)
+  })
+
+  const groups: PartGroup[] = []
+  for (const entry of byKey.values()) {
+    const count = entry.parts.length * copies
+    const spec = style.material(entry.type)
+    // Own geometry per group: instanced attributes live on the geometry, and
+    // sharing base attributes across disposable geometries would let one
+    // group's dispose delete GL buffers another VAO still points at.
+    const geometry = PART_GEOMETRIES[entry.type].clone()
+    const emissive = new THREE.InstancedBufferAttribute(new Float32Array(count), 1)
+    emissive.setUsage(THREE.DynamicDrawUsage)
+    const panel = new Float32Array(count)
+    for (let c = 0; c < copies; c++) {
+      entry.parts.forEach((p, j) => {
+        panel[c * entry.parts.length + j] = panelVariant(flat[p].part.id)
+      })
+    }
+    geometry.setAttribute('instEmissive', emissive)
+    geometry.setAttribute('instPanel', new THREE.InstancedBufferAttribute(panel, 1))
+    const material = new THREE.MeshStandardMaterial({
+      metalness: 1,
+      roughness: spec.roughness,
+      flatShading: spec.flatShading,
+      envMapIntensity: spec.envMapIntensity,
+      map: spec.panels ? getPanelAtlas() : null,
+      emissiveIntensity: 1,
+      ...(entry.wired ? WIRE_HOST_PROPS : {}),
+    })
+    tint(material, spec, palette)
+    patchPartMaterial(material)
+    const mesh = new THREE.InstancedMesh(geometry, material, count)
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    // Instances move every frame; a stale cached bounding sphere would cull
+    // scattered parts.
+    mesh.frustumCulled = false
+
+    let wires: PartGroup['wires'] = null
+    if (entry.wired) {
+      const geo = new THREE.InstancedBufferGeometry()
+      geo.setAttribute('position', edgesFor(entry.type).getAttribute('position'))
+      const matrix = new THREE.InstancedBufferAttribute(mesh.instanceMatrix.array as Float32Array, 16)
+      matrix.setUsage(THREE.DynamicDrawUsage)
+      geo.setAttribute('wireMatrix', matrix)
+      geo.instanceCount = count
+      const lines = new THREE.LineSegments(geo, wireMat)
+      lines.frustumCulled = false
+      wires = { lines, matrix }
+    }
+    groups.push({ type: entry.type, spec, parts: entry.parts, mesh, material, emissive, wires })
+  }
+  return { groups, groupOf: fillGroupOf(groupOf, groups), slotOf, wireMat }
+}
+
+function fillGroupOf(groupOf: Int16Array, groups: PartGroup[]): Int16Array {
+  groups.forEach((g, gi) => {
+    for (const p of g.parts) groupOf[p] = gi
+  })
+  return groupOf
+}
+
+function disposeLayout(layout: Layout): void {
+  for (const g of layout.groups) {
+    g.mesh.geometry.dispose()
+    g.material.dispose()
+    g.mesh.dispose()
+    if (g.wires) {
+      // The wire geometry borrows the module-shared edges position attribute.
+      // three's geometry dispose deletes the GL buffer of EVERY attribute it
+      // holds, which would pull it out from under the other deck's wires.
+      const geo = g.wires.lines.geometry
+      geo.deleteAttribute('position')
+      geo.dispose()
+    }
+  }
+  layout.wireMat.dispose()
+}
+
+// Per-frame scratch.
+const _local = new THREE.Matrix4()
+const _world = new THREE.Matrix4()
+const _punch = new THREE.Vector3()
+
 export function MachineObject() {
-  const values = useParamStore((s) => s.values)
+  const deck = useDeck()
+  // Structural values come from THIS deck (live store on A, snapshot on B);
+  // the version is structural-only so AUTO modulation never regenerates.
+  useSyncExternalStore(deck.onValuesChange, deck.valuesVersion, deck.valuesVersion)
+  const values = deck.values()
   const config: MachineConfig = {
     seed: values['machine.seed'],
-    pattern: values['machine.pattern'] > 0.5 ? 'organism' : 'machine',
+    pattern: patternFromValue(values['machine.pattern']),
     complexity: values['machine.complexity'],
     partCount: Math.round(values['machine.partCount']),
     symmetry: Math.round(values['machine.symmetry']),
     scaleSpread: values['machine.scaleSpread'],
   }
+  const style = PATTERN_STYLES[config.pattern]
 
   const flat = useMemo(
-    () => flatten(config.pattern === 'organism' ? generateOrganism(config) : generateMachine(config)),
+    () => flatten(generatePattern(config)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- regenerate only on structural value changes
-    [config.pattern, config.seed, config.complexity, config.partCount, config.symmetry, config.scaleSpread],
+    [config.pattern, config.seed, config.complexity, config.partCount, config.scaleSpread],
+  )
+  const copies = useMemo(
+    () => buildCopies(config.seed, config.symmetry, style.copyMode, flat),
+    [config.seed, config.symmetry, style.copyMode, flat],
   )
 
-  // Symmetry copies with a slight per-copy break.
-  const copies = useMemo(() => {
-    const rng = createRng(Math.floor(config.seed * 7.3) + 1)
-    return Array.from({ length: config.symmetry }, (_, i) => {
-      const a = (i / config.symmetry) * Math.PI * 2
-      const j = 0.06
-      return {
-        key: `${config.seed}-${i}`,
-        rotation: [0, a + range(rng, -0.12, 0.12), range(rng, -0.08, 0.08)] as [number, number, number],
-        position: [range(rng, -j, j), range(rng, -j, j), range(rng, -j, j)] as [number, number, number],
-      }
+  useSyncExternalStore(deck.onLookChange, () => {
+    const p = deck.look().palette
+    return p.main + p.accent + p.emission
+  }, () => '')
+  const palette = deck.look().palette
+  const paletteRef = useRef(palette)
+  paletteRef.current = palette
+  const visible = values['machine.visible'] > 0.5
+
+  const layout = useMemo(
+    () => buildLayout(flat, copies.length, config.pattern, paletteRef.current),
+    [flat, copies.length, config.pattern],
+  )
+  useDisposeWhenReplaced(layout, disposeLayout)
+  useEffect(() => {
+    for (const g of layout.groups) tint(g.material, g.spec, palette)
+    layout.wireMat.color.set(palette.accent).lerp(_white, 0.55)
+  }, [layout, palette])
+
+  const scatter = useMemo(() => buildScatter(copies.length, flat), [copies.length, flat])
+  // A cohort listens to ONE band (its first member's) so the block's
+  // envelope — hence its offset — is identical for every member.
+  const envBand = useMemo(() => {
+    const first = new Map<number, number>()
+    return Uint8Array.from(flat, (fp) => {
+      const { cohort, reactivity } = fp.part
+      if (cohort === undefined) return reactivity.band
+      if (!first.has(cohort)) first.set(cohort, reactivity.band)
+      return first.get(cohort)!
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.seed, config.symmetry])
-
-  // Unique scatter profile per (copy, part) -> fully independent motion.
-  const scatter = useMemo(() => buildScatter(copies.length, flat), [copies, flat])
-
-  // Flat mesh/material ref store across all copies, animated by one useFrame.
-  // Inline ref callbacks re-attach every render, so refs stay fresh without a
-  // clearing effect (clearing would break reused meshes — see scaleSpread bug).
-  const meshRefs = useRef<THREE.Mesh[]>([])
-  const matRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([])
-  // Root group ref: spun by machine.spinX/Y/Z so MIDI can tumble the object
-  // in any direction (and AUTO drives these via LFO).
-  const rootRef = useRef<THREE.Group>(null!)
-  // Per-mesh scatter envelopes. Recreated (zeroed) when the part set changes.
-  const env = useMemo(() => new Float32Array(copies.length * flat.length), [copies, flat])
+  }, [flat])
+  // Per-instance scatter envelopes; recreated (zeroed) when the part set changes.
+  const env = useMemo(() => new Float32Array(copies.length * flat.length), [copies.length, flat])
 
   // Convulsion state: per-(copy, part) active pose index, zeroed on regenerate.
   const poseCounts = useMemo(() => {
@@ -292,7 +368,7 @@ export function MachineObject() {
     for (let i = 0; i < flat.length; i++) a[i] = flat[i].poses.length
     return a
   }, [flat])
-  const poseIdx = useMemo(() => new Uint8Array(copies.length * flat.length), [copies, flat])
+  const poseIdx = useMemo(() => new Uint8Array(copies.length * flat.length), [copies.length, flat])
   // Halve switch probability for parts with children: their subtree stays put
   // when they jump, and orphaning it every other beat read as noise.
   const poseDamp = useMemo(() => {
@@ -300,247 +376,220 @@ export function MachineObject() {
     for (let i = 0; i < flat.length; i++) a[i] = flat[i].part.children.length > 0 ? 1 : 0
     return a
   }, [flat])
-  // Copy-0 pose snapshot so tracked parts can be stamped only when THEY moved.
+  const poseLinks = useMemo(() => {
+    const a = new Int32Array(flat.length)
+    for (let i = 0; i < flat.length; i++) a[i] = flat[i].part.poseLink ?? -1
+    return a
+  }, [flat])
   const prevPose = useMemo(() => new Uint8Array(flat.length), [flat])
   const convClock = useRef(createConvulsionClock())
   useEffect(() => {
     convClock.current = createConvulsionClock()
   }, [flat])
 
-  // Wire overlays go on the N largest faceted parts (by world volume) — the
-  // masses whose edges define the silhouette — not on tubes/thorns where an
-  // edge overlay is noise. Deterministic: volume sort with index tiebreak.
-  const wireSet = useMemo(() => {
-    const picked = new Set<number>()
-    if (config.pattern === 'machine') {
-      flat
-        .map((fp, i) => ({
-          i,
-          v: WIRE_TYPES.has(fp.part.type)
-            ? Math.abs(fp.scale.x * fp.scale.y * fp.scale.z)
-            : -1,
-        }))
-        .filter((e) => e.v > 0)
-        .sort((a, b) => b.v - a.v || a.i - b.i)
-        .slice(0, WIRE_COUNT)
-        .forEach((e) => picked.add(e.i))
-    }
-    return picked
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mirror flat's structural deps
-  }, [flat])
-
-  // One unique engraved panel-line texture per part id. Regenerated WITH `flat`
-  // (so R/seed/partCount/scaleSpread redraw the grooves), not read from a module
-  // cache — part ids are plain 0..N indices, so a stale cache would keep serving
-  // the previous generation's texture after a regenerate.
-  const panelTextures = useMemo(() => {
-    const m = new Map<number, THREE.Texture>()
-    if (config.pattern === 'machine') {
-      for (const fp of flat) {
-        if (!m.has(fp.part.id)) m.set(fp.part.id, createPanelTexture(fp.part.id))
+  // Spin groups (gyro rings + their riders): one accumulated angle per group,
+  // advanced by the group's band so rings audibly speed up with their band.
+  const spin = useMemo(() => {
+    const groups: { axis: THREE.Vector3; rate: number; band: number; matrix: THREE.Matrix4 }[] = []
+    const of = new Int16Array(flat.length).fill(-1)
+    flat.forEach((fp, i) => {
+      const s = fp.part.spin
+      if (!s) return
+      if (!groups[s.group]) {
+        groups[s.group] = {
+          axis: new THREE.Vector3(...s.axis),
+          rate: s.rate,
+          band: fp.part.reactivity.band,
+          matrix: new THREE.Matrix4(),
+        }
       }
-    }
-    return m
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mirror flat's structural deps
-  }, [flat])
-
-  // Dispose the PREVIOUS generation once the new Map is committed — never the
-  // textures currently bound to materials (keeps GPU memory bounded).
-  useEffect(() => {
-    return () => {
-      for (const t of panelTextures.values()) t.dispose()
-    }
-  }, [panelTextures])
-
-  // Publish HUD tracking candidates: up to MAX_TRACKED copy-0 meshes (copy 0's
-  // flat index equals its mesh index), chosen deterministically per structure.
-  // Off-center parts are favored so brackets spread instead of piling on the
-  // anchored core. Runs after render, so the inline ref callbacks are fresh.
-  useEffect(() => {
-    const rng = createRng((Math.floor(config.seed) * 2246822519 + flat.length) >>> 0)
-    const scored = flat.map((fp, i) => ({
-      i,
-      score:
-        (TRACK_PREFERRED.has(fp.part.type) ? 2 : 0) +
-        (fp.pos.length() > 0.6 ? 1 : 0) +
-        rng(),
-    }))
-    scored.sort((a, b) => b.score - a.score)
-    hudTracking.parts = scored.slice(0, MAX_TRACKED).flatMap(({ i }) => {
-      const mesh = meshRefs.current[i]
-      const fp = flat[i]
-      return mesh
-        ? [{ mesh, partId: fp.part.id, band: fp.part.reactivity.band, flatIndex: i, poseStamp: 0 }]
-        : []
+      of[i] = s.group
     })
-    hudTracking.generation++
+    return { groups, of, angle: new Float32Array(groups.length) }
+  }, [flat])
+
+  // HUD tracking proxies: MAX_TRACKED plain Object3Ds under the root group,
+  // fed the tracked instances' matrices each frame — instancing has no
+  // per-part Object3D for HudLayer to project.
+  const rootRef = useRef<THREE.Group>(null!)
+  const proxies = useMemo(
+    () =>
+      Array.from({ length: MAX_TRACKED }, () => {
+        const o = new THREE.Object3D()
+        o.matrixAutoUpdate = false
+        return o
+      }),
+    [],
+  )
+  useEffect(() => {
+    const root = rootRef.current
+    root.add(...proxies)
     return () => {
-      hudTracking.parts = []
+      root.remove(...proxies)
+    }
+  }, [proxies])
+  const proxyOf = useMemo(() => new Int16Array(flat.length).fill(-1), [flat])
+
+  // Publish HUD tracking candidates, chosen deterministically per structure.
+  // Off-center parts are favoured so brackets spread instead of piling on the
+  // anchored core.
+  useEffect(() => {
+    proxyOf.fill(-1)
+    if (!visible) {
+      deck.tracking.parts = []
+      return
+    }
+    const rng = createRng((Math.floor(config.seed) * 2246822519 + flat.length) >>> 0)
+    const scored = flat
+      .map((fp, i) => ({
+        i,
+        score:
+          fp.part.type === 'anchor'
+            ? -1
+            : (style.trackPreferred.has(fp.part.type) ? 2 : 0) + (fp.pos.length() > 0.6 ? 1 : 0) + rng(),
+      }))
+      .filter((s) => s.score >= 0)
+    scored.sort((a, b) => b.score - a.score)
+    deck.tracking.parts = scored.slice(0, MAX_TRACKED).map(({ i }, k) => {
+      proxyOf[i] = k
+      const object = proxies[k]
+      object.matrix.multiplyMatrices(copies[0], flat[i].matrix)
+      object.matrixWorldNeedsUpdate = true
+      const part = flat[i].part
+      return { object, partId: part.id, band: part.reactivity.band, flatIndex: i, poseStamp: 0 }
+    })
+    deck.tracking.generation++
+    return () => {
+      deck.tracking.parts = []
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mirror flat's structural deps
-  }, [flat])
+  }, [flat, copies, visible])
 
   // Rolling history of audio features. Each part reads the value from `lag`
   // frames ago, so parts (and symmetry copies) react at staggered times.
-  // Float32Array per entry, allocated once (no per-frame allocation).
   const hist = useRef(
     Array.from({ length: HIST }, () => ({ onset: 0, bands: new Float32Array(BAND_COUNT) })),
   )
   const writeIdx = useRef(0)
 
-  useFrame((state, delta) => {
-    const reactivity = effectiveValue('machine.reactivity')
+  useDeckFrame((state, delta) => {
+    const root = rootRef.current
+    if (!root || !visible) return
+    const reactivity = deck.read('machine.reactivity')
+    const d = Math.min(delta, 0.05) // clamp to avoid jumps on tab refocus
 
-    if (config.pattern === 'machine') {
-      // Convulsion: quantized instantaneous reconfiguration on onsets — the
-      // Gantz-Graf motion signature. Scatter keeps easing on top of whichever
-      // pose is active.
-      const convulse = effectiveValue('machine.convulse')
-      if (
-        convulse > 0 &&
-        shouldConvulse(convClock.current, state.clock.elapsedTime, audioFrame.onset)
-      ) {
-        for (let p = 0; p < flat.length; p++) prevPose[p] = poseIdx[p]
-        const eventSeed = (Math.floor(config.seed) * 31 + convClock.current.count) >>> 0
-        convulsePoses(poseIdx, poseCounts, copies.length, convulse * 0.5, eventSeed, poseDamp)
-        // Stamp only the tracked parts whose copy-0 mesh actually switched —
-        // HudLayer re-acquires those brackets and leaves the rest locked.
-        for (const tp of hudTracking.parts) {
-          if (poseIdx[tp.flatIndex] !== prevPose[tp.flatIndex]) {
-            tp.poseStamp = convClock.current.count
-          }
-        }
+    // Convulsion: quantized instantaneous reconfiguration on onsets — the
+    // Gantz-Graf motion signature. Scatter keeps easing on top of whichever
+    // pose is active. Pose-less parts (anchored hubs, shafts) never switch.
+    const convulse = deck.read('machine.convulse')
+    if (convulse > 0 && shouldConvulse(convClock.current, state.clock.elapsedTime, audioFrame.onset)) {
+      for (let p = 0; p < flat.length; p++) prevPose[p] = poseIdx[p]
+      const eventSeed = (Math.floor(config.seed) * 31 + convClock.current.count) >>> 0
+      convulsePoses(poseIdx, poseCounts, copies.length, convulse * 0.5, eventSeed, poseDamp, poseLinks)
+      // Stamp only the tracked parts whose copy-0 instance actually switched —
+      // HudLayer re-acquires those brackets and leaves the rest locked.
+      for (const tp of deck.tracking.parts) {
+        if (poseIdx[tp.flatIndex] !== prevPose[tp.flatIndex]) tp.poseStamp = convClock.current.count
       }
-      // Wire overlay: one shared material, band-lit so the edges pulse with
-      // the highs and spike on onsets.
-      const wires = effectiveValue('machine.wires')
-      WIRE_MAT.opacity =
-        wires * (0.22 + Math.min(0.78, audioFrame.bands[HIGH_BAND] * 0.9 + audioFrame.onsetEnv * 0.35))
-      WIRE_MAT.visible = wires > 0.01
     }
+    // Wire overlay: one material, band-lit so edges pulse with the highs and
+    // spike on onsets.
+    const wires = deck.read('machine.wires')
+    layout.wireMat.opacity =
+      wires * (0.22 + Math.min(0.78, audioFrame.bands[HIGH_BAND] * 0.9 + audioFrame.onsetEnv * 0.35))
+    layout.wireMat.visible = wires > 0.01
 
-    if (rootRef.current) {
-      const d = Math.min(delta, 0.05) // clamp to avoid jumps on tab refocus
-      // Tumble from the spin params (base + AUTO modulation).
-      rootRef.current.rotation.x += effectiveValue('machine.spinX') * d
-      rootRef.current.rotation.y += effectiveValue('machine.spinY') * d
-      rootRef.current.rotation.z += effectiveValue('machine.spinZ') * d
-      // Stretch glitch: violently elongate the whole machine vertically (V)
-      // or horizontally (H). 0 = none, 1 = ~20x absurd stretch.
-      const sV = effectiveValue('effects.stretchV')
-      const sH = effectiveValue('effects.stretchH')
-      rootRef.current.scale.set(1 + sH * 19, 1 + sV * 19, 1 + sH * 19)
-      // Publish the tumble orientation so world-space effects (EMP beam) can
-      // follow the machine's facing instead of being locked to world axes.
-      machineOrientation.quaternion.copy(rootRef.current.quaternion)
+    // Tumble from the spin params (base + AUTO modulation).
+    root.rotation.x += deck.read('machine.spinX') * d
+    root.rotation.y += deck.read('machine.spinY') * d
+    root.rotation.z += deck.read('machine.spinZ') * d
+    // Stretch glitch: violently elongate the whole object vertically (V) or
+    // horizontally (H). 0 = none, 1 = ~20x absurd stretch.
+    const sV = deck.read('effects.stretchV')
+    const sH = deck.read('effects.stretchH')
+    root.scale.set(1 + sH * 19, 1 + sV * 19, 1 + sH * 19)
+    // Publish the tumble orientation so world-space effects (EMP beam) can
+    // follow the object's facing instead of being locked to world axes.
+    deck.orientation.quaternion.copy(root.quaternion)
+
+    const gain = 0.4 + 0.6 * Math.min(2, reactivity)
+    const scatterScale = 1.1 * reactivity * style.scatter
+    for (let g = 0; g < spin.groups.length; g++) {
+      const sg = spin.groups[g]
+      if (!sg) continue
+      // Wrapped: a float32 angle grows past 65536 rad within a long set and
+      // its step size then shows as jitter on fast rings.
+      spin.angle[g] = (spin.angle[g] + sg.rate * (0.35 + 1.6 * audioFrame.bands[sg.band]) * gain * d) % (Math.PI * 2)
+      sg.matrix.makeRotationAxis(sg.axis, spin.angle[g])
     }
 
     // Record this frame's audio into the history ring buffer.
     const w = writeIdx.current
     const cur = hist.current[w]
     cur.onset = audioFrame.onsetEnv
-    const cb = cur.bands
-    const ab = audioFrame.bands
-    for (let i = 0; i < BAND_COUNT; i++) cb[i] = ab[i]
+    for (let i = 0; i < BAND_COUNT; i++) cur.bands[i] = audioFrame.bands[i]
     writeIdx.current = (w + 1) % HIST
 
-    let idx = 0
+    const { groups, groupOf, slotOf } = layout
     for (let c = 0; c < copies.length; c++) {
+      const copyMat = copies[c]
       for (let p = 0; p < flat.length; p++) {
+        const gi = groupOf[p]
+        if (gi < 0) continue
+        const ei = c * flat.length + p
+        const sc = scatter[ei]
         const fp = flat[p]
-        const sc = scatter[idx]
-        const m = meshRefs.current[idx]
-        const mat = matRefs.current[idx]
-        const ei = idx
-        idx++
-        if (!m || !sc) continue
         const r = fp.part.reactivity
 
-        // Read this mesh's lagged audio snapshot -> staggered, independent timing.
+        // This instance's lagged audio snapshot -> staggered, independent timing.
         const snap = hist.current[(w - sc.lag + HIST) % HIST]
-        const level = snap.bands[r.band]
-        const onset = snap.onset
-
-        // Independent per-mesh envelope: own band + own sensitivity/decay,
-        // folded with its lagged onset transient.
-        const target = Math.pow(level, 1.4) * sc.sensitivity
-        let e = env[ei] ?? 0
+        const target = Math.pow(snap.bands[envBand[p]], 1.4) * sc.sensitivity
         // Frame-rate independent decay (per-frame factor raised to delta*60).
-        e = Math.max(e * Math.pow(sc.decay, delta * 60), target)
-        e = Math.max(e, onset * sc.sensitivity * 0.7)
+        let e = Math.max(env[ei] * Math.pow(sc.decay, delta * 60), target)
+        e = Math.max(e, snap.onset * sc.sensitivity * 0.7)
         env[ei] = e
 
-        // Scatter along this mesh's own escape direction. Ease-out curve so
-        // parts burst out fast then decelerate as they spread further (organic,
-        // "slows as it opens") rather than moving at a constant rate.
+        // Scatter along the escape vector with an ease-out curve: parts burst
+        // out fast then decelerate as they spread ("slows as it opens").
         const en = e < 1 ? e : 1
-        const eased = 1 - Math.pow(1 - en, 3)
-        const off = eased * 1.1 * reactivity * sc.speed
-        // Scatter offsets apply from whichever precomputed pose the convulsion
-        // state has active (index 0 until the first event).
-        const pp = fp.poses[poseIdx[ei]] ?? fp.poses[0]
+        const off = (1 - Math.pow(1 - en, 3)) * scatterScale * sc.speed
+        const pose = fp.poses[poseIdx[ei]] ?? fp.poses[0]
         const punch = 1 + e * r.punch * 0.18 * reactivity
-        // Fold punch + scatter into the full affine pose matrix; writing
-        // position/quaternion/scale instead would drop the organism shear.
-        _mat.copy(pp.matrix)
-        _mat.scale(_punch.set(punch, punch, punch))
-        _mat.elements[12] += sc.escape.x * off
-        _mat.elements[13] += sc.escape.y * off
-        _mat.elements[14] += sc.escape.z * off
-        m.matrix.copy(_mat)
-        m.matrixWorldNeedsUpdate = true
-        if (mat) {
-          mat.emissiveIntensity = e * r.flash * 0.5 * reactivity
+        // Full affine pose matrix (any parent shear survives), punched in the
+        // part's own frame, offset in the object frame, then orbited by its
+        // spin group and placed by its symmetry copy.
+        _local.copy(pose.matrix).scale(_punch.set(punch, punch, punch))
+        _local.elements[12] += sc.escape.x * off
+        _local.elements[13] += sc.escape.y * off
+        _local.elements[14] += sc.escape.z * off
+        const sg = spin.of[p]
+        if (sg >= 0) _local.premultiply(spin.groups[sg].matrix)
+        _world.multiplyMatrices(copyMat, _local)
+
+        const group = groups[gi]
+        const slot = c * group.parts.length + slotOf[p]
+        _world.toArray(group.mesh.instanceMatrix.array, slot * 16)
+        group.emissive.array[slot] = e * r.flash * 0.5 * reactivity
+        if (c === 0 && proxyOf[p] >= 0) {
+          const proxy = proxies[proxyOf[p]]
+          proxy.matrix.copy(_world)
+          proxy.matrixWorldNeedsUpdate = true
         }
       }
     }
+    for (const g of groups) {
+      g.mesh.instanceMatrix.needsUpdate = true
+      g.emissive.needsUpdate = true
+      if (g.wires) g.wires.matrix.needsUpdate = true
+    }
   })
 
-  let idx = 0
   return (
-    <group ref={rootRef}>
-      {copies.map((c) => (
-        <group key={c.key} position={c.position} rotation={c.rotation}>
-          {flat.map((fp, fi) => {
-            const i = idx++
-            return (
-              <mesh
-                key={fp.part.id}
-                ref={(m) => {
-                  if (m) {
-                    meshRefs.current[i] = m
-                    // Full affine matrix drives the mesh (matrixAutoUpdate off
-                    // so useFrame's matrix.copy is authoritative) — TRS props
-                    // cannot express the organism shear. See WorldPose.matrix.
-                    m.matrixAutoUpdate = false
-                    m.matrix.copy(fp.matrix)
-                    m.matrixWorldNeedsUpdate = true
-                  }
-                }}
-                geometry={GEOMETRIES[fp.part.type]}
-              >
-                <meshStandardMaterial
-                  ref={(m) => {
-                    matRefs.current[i] = m
-                  }}
-                  {...materialProps(fp.part.type, config.pattern)}
-                  {...(wireSet.has(fi) ? WIRE_HOST_PROPS : {})}
-                  // Machine parts: engraved panel-line albedo, varied per part
-                  // (panelTextures is empty for organism -> map stays undefined).
-                  map={panelTextures.get(fp.part.id)}
-                  emissiveIntensity={0}
-                />
-                {/* Edge wires on the largest masses only — a child inherits the
-                    mesh transform, so the overlay follows scatter/convulsions
-                    with zero extra per-frame work. */}
-                {wireSet.has(fi) && (
-                  <lineSegments geometry={edgesFor(fp.part.type)} material={WIRE_MAT} />
-                )}
-              </mesh>
-            )
-          })}
-        </group>
+    <group ref={rootRef} visible={visible}>
+      {layout.groups.map((g) => (
+        <primitive key={g.mesh.uuid} object={g.mesh} />
       ))}
+      {layout.groups.map((g) => g.wires && <primitive key={g.wires.lines.uuid} object={g.wires.lines} />)}
     </group>
   )
 }

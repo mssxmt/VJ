@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { PARAMS, getParam, clamp01ToRange, rangeTo01 } from './params'
+import { PARAMS, getParam, clamp01ToRange, nextPressValue, rangeTo01 } from './params'
+import { PATTERN_COUNT } from '../machine/patterns'
 
 describe('parameter registry', () => {
   it('has unique ids', () => {
@@ -22,5 +23,24 @@ describe('parameter registry', () => {
     expect(clamp01ToRange(p, 1)).toBe(p.max)
     expect(rangeTo01(p, p.min)).toBe(0)
     expect(rangeTo01(p, p.max)).toBe(1)
+  })
+})
+
+describe('nextPressValue', () => {
+  it('flips toggles', () => {
+    const p = getParam('hud.visible')
+    expect(nextPressValue(p, 1)).toBe(0)
+    expect(nextPressValue(p, 0)).toBe(1)
+  })
+  it('steps the pattern selector through every pattern and wraps', () => {
+    const p = getParam('machine.pattern')
+    expect(p.max).toBe(PATTERN_COUNT - 1)
+    expect(nextPressValue(p, 0)).toBe(1)
+    expect(nextPressValue(p, PATTERN_COUNT - 1)).toBe(0)
+  })
+  it('jumps continuous params between their ends', () => {
+    const p = getParam('effects.glitch')
+    expect(nextPressValue(p, 0.1)).toBe(p.max)
+    expect(nextPressValue(p, 0.9)).toBe(p.min)
   })
 })
